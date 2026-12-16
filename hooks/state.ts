@@ -19,6 +19,11 @@ export const state = {
   ffprobe: 'ffprobe',
   // A Chromium that can render an HTML page headless ('' when there is none).
   chrome: '',
+  // Firefox and Zen, which print through assets/bidi.mjs, and the Node that
+  // runs it ('' when not found).
+  firefox: '',
+  zen: '',
+  node: '',
   // Claude Code's CLI, as the login shell finds it ('' when it doesn't).
   claudePath: '',
   // setUp's one run, shared by everything that waits on it.

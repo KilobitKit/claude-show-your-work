@@ -4446,6 +4446,11 @@ export const state = {
   ffprobe: 'ffprobe',
   // A Chromium that can render an HTML page headless ('' when there is none).
   chrome: '',
+  // Firefox and Zen, which print through assets/bidi.mjs, and the Node that
+  // runs it ('' when not found).
+  firefox: '',
+  zen: '',
+  node: '',
   // Claude Code's CLI, as the login shell finds it ('' when it doesn't).
   claudePath: '',
   // setUp's one run, shared by everything that waits on it.
@@ -4669,6 +4674,36 @@ export function diagnosis(now: number, kept: Problem[] = problems, isLogging = s
 // (Ghostty crops rather than shrinks). Tolerates what fitCopy allows on
 // purpose: 3%, measured before the box is rounded down to whole columns.
 export const isWiderThanBox = (pixels: number, columns: number, cellWidth: number) => pixels > (columns + 1) * cellWidth * 1.03
+
+// ── browser.ts ────────────────────────────────────────────────────────────
+// Which browser does the browser jobs: printing documents, screenshotting
+// HTML pages and Open. Chromium runs its one-shot commands; Firefox and Zen
+// run through assets/bidi.mjs, so they need Node.
+
+
+export type BrowserKind = 'chromium' | 'firefox' | 'zen'
+export type BrowserChoice = 'auto' | BrowserKind
+export type Browser = { kind: BrowserKind; path: string }
+
+// Auto's order: today's Chromium pick first, so nothing changes for anyone
+// who has one, then Zen, then Firefox.
+const ORDER: BrowserKind[] = ['chromium', 'zen', 'firefox']
+
+const pathOf = (kind: BrowserKind) =>
+  kind === 'chromium' ? state.chrome : state.node ? (kind === 'zen' ? state.zen : state.firefox) : ''
+
+export const installedBrowsers = (): BrowserKind[] => ORDER.filter(kind => !!pathOf(kind))
+
+let hasLoggedFallback = false
+export function pickBrowser(choice: BrowserChoice): Browser | undefined {
+  if (choice !== 'auto' && pathOf(choice)) return { kind: choice, path: pathOf(choice) }
+  if (choice !== 'auto' && !hasLoggedFallback) {
+    hasLoggedFallback = true
+    event('browser_fallback', { choice })
+  }
+  const kind = installedBrowsers()[0]
+  return kind ? { kind, path: pathOf(kind) } : undefined
+}
 
 // ── updater.ts ────────────────────────────────────────────────────────────
 // Updates: a daily check of the install's channel, and the move between
@@ -5386,7 +5421,7 @@ export function setUp($: EngineInterface): Promise<void> {
     if (picked && picked.exitCode === 0 && picked.stdout.trim().startsWith('/')) state.TMP = picked.stdout.trim()
     // A login shell finds ffmpeg where the person's profile puts it; one that
     // hangs gets five seconds, then a plain shell and the usual places.
-    const where = 'echo "home=$HOME"; echo "ff=$(command -v ffmpeg)"; echo "fp=$(command -v ffprobe)"; echo "fy=$(command -v ffplay)"; echo "cl=$(command -v claude)"; echo "os=$(uname -s)"; echo "ch=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || { p=; for a in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/* "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$HOME"/AppData/Local/ms-playwright/chromium-*/chrome-win*/chrome.exe "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files/Google/Chrome/Application/chrome.exe" "$HOME"/AppData/Local/Google/Chrome/Application/chrome.exe "/c/Program Files/Microsoft/Edge/Application/msedge.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/AppData/Local/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell.exe; do [ -f "$a" ] && [ -x "$a" ] && p=$a; done; echo "$p"; })"; echo "pp=$(command -v pdftoppm)"; echo "pi=$(command -v pdfinfo)"'
+    const where = 'echo "home=$HOME"; echo "ff=$(command -v ffmpeg)"; echo "fp=$(command -v ffprobe)"; echo "fy=$(command -v ffplay)"; echo "cl=$(command -v claude)"; echo "os=$(uname -s)"; echo "ch=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || { p=; for a in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/* "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$HOME"/AppData/Local/ms-playwright/chromium-*/chrome-win*/chrome.exe "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files/Google/Chrome/Application/chrome.exe" "$HOME"/AppData/Local/Google/Chrome/Application/chrome.exe "/c/Program Files/Microsoft/Edge/Application/msedge.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/AppData/Local/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell.exe; do [ -f "$a" ] && [ -x "$a" ] && p=$a; done; echo "$p"; })"; echo "fx=$(command -v firefox || { p=; for a in "/Applications/Firefox.app/Contents/MacOS/firefox" "/c/Program Files/Mozilla Firefox/firefox.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "zn=$(command -v zen-browser || command -v zen || { p=; for a in "/Applications/Zen.app/Contents/MacOS/zen" "/c/Program Files/Zen Browser/zen.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "nd=$(command -v node)"; echo "pp=$(command -v pdftoppm)"; echo "pi=$(command -v pdfinfo)"'
     const run = (flag: string) => tryRun(['sh', flag, where], { timeoutMs: 5000 })
     const login = await run('-lc')
     const env = (login?.stdout.includes('os=') ? login : await run('-c')) ?? { stdout: '', stderr: '', exitCode: 1 }
@@ -5396,7 +5431,7 @@ export function setUp($: EngineInterface): Promise<void> {
     state.isWindows = !!state.gitBin || /^(MINGW|MSYS|CYGWIN)/i.test(found('os'))
     const mixed = new Map<string, string>()
     if (state.isWindows) {
-      const keys = ['home', 'ff', 'fp', 'fy', 'cl', 'ch', 'pp', 'pi']
+      const keys = ['home', 'ff', 'fp', 'fy', 'cl', 'ch', 'fx', 'zn', 'nd', 'pp', 'pi']
       const toMixed = 'for a; do if [ -n "$a" ]; then [ -f "$a.exe" ] && a="$a.exe"; cygpath -m "$a"; else echo; fi; done'
       const r = await tryRun(['sh', '-c', toMixed, 'sh', state.TMP, ...keys.map(found)])
       const lines = r && r.exitCode === 0 ? r.stdout.split('\n').map(l => l.trim()) : []
@@ -5419,6 +5454,9 @@ export function setUp($: EngineInterface): Promise<void> {
     // so Open page uses the default browser. With none, the install notice
     // shows instead of a failed render.
     state.chrome = got('ch')
+    state.firefox = got('fx')
+    state.zen = got('zn')
+    state.node = got('nd')
     state.pdftoppm = got('pp') || (state.isMac ? '/opt/homebrew/bin/pdftoppm' : '')
     state.pdfinfo = got('pi') || (state.isMac ? '/opt/homebrew/bin/pdfinfo' : '')
     state.hasVideoTools = false
