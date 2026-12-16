@@ -525,7 +525,10 @@ export async function renderPage($: EngineInterface, page: string, key: string):
   try {
     const argv = browser.kind === 'chromium' ? htmlArgv(browser.path, page, png) : bidiArgv(browser, 'shot', page, png, $.plugin.root, 17000)
     const result = await runTool($, argv, { timeoutMs: 20000 })
-    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}`)
+    if (result.exitCode !== 0 || !(await exists($, png))) {
+      const why = result.stderr.trim().split('\n').at(-1)?.slice(0, 120)
+      throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}${why ? ` (${why})` : ''}`)
+    }
     return png
   } finally {
     // A fresh browser profile, never the person's login, cookies or extensions.
@@ -4711,8 +4714,20 @@ export type Browser = { kind: BrowserKind; path: string }
 // who has one, then Zen, then Firefox.
 const ORDER: BrowserKind[] = ['chromium', 'zen', 'firefox']
 
-const pathOf = (kind: BrowserKind) =>
-  kind === 'chromium' ? state.chrome : state.node ? (kind === 'zen' ? state.zen : state.firefox) : ''
+// A snap's private /tmp hides the plugin's pages and profile from it.
+export const isSnap = (path: string) => path.startsWith('/snap/')
+
+const pathOf = (kind: BrowserKind) => {
+  if (kind === 'chromium') return state.chrome
+  const path = kind === 'zen' ? state.zen : state.firefox
+  return state.node && !isSnap(path) ? path : ''
+}
+
+// The helper needs Node 22 or later (its global WebSocket); older counts as none.
+export const usableNode = (path: string, version: string) => {
+  const major = Number(/^v(\d+)\./.exec(version.trim())?.[1] ?? 0)
+  return path && major >= 22 ? path : ''
+}
 
 export const installedBrowsers = (): BrowserKind[] => ORDER.filter(kind => !!pathOf(kind))
 
@@ -4966,7 +4981,10 @@ export async function loadSettings($: EngineInterface) {
 // The Browser row: Auto, then each installed browser in Auto's order.
 export const browserOptions = (): BrowserChoice[] => ['auto', ...installedBrowsers()]
 // Why Firefox or Zen, found on this machine, isn't offered.
-export const browserNote = () => ((state.firefox || state.zen) && !state.node ? 'Firefox and Zen need Node.js' : undefined)
+export function browserNote() {
+  if (isSnap(state.firefox) || isSnap(state.zen)) return "Snap Firefox can't read the plugin's pages; install Firefox from Mozilla"
+  return (state.firefox || state.zen) && !state.node ? 'Firefox and Zen need Node.js 22 or later' : undefined
+}
 
 // Saving and counting, apart from the redraw so it can be tested: the test
 // harness has no atoms.
@@ -5517,7 +5535,7 @@ export function setUp($: EngineInterface): Promise<void> {
     if (picked && picked.exitCode === 0 && picked.stdout.trim().startsWith('/')) state.TMP = picked.stdout.trim()
     // A login shell finds ffmpeg where the person's profile puts it; one that
     // hangs gets five seconds, then a plain shell and the usual places.
-    const where = 'echo "home=$HOME"; echo "ff=$(command -v ffmpeg)"; echo "fp=$(command -v ffprobe)"; echo "fy=$(command -v ffplay)"; echo "cl=$(command -v claude)"; echo "os=$(uname -s)"; echo "ch=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || { p=; for a in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/* "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$HOME"/AppData/Local/ms-playwright/chromium-*/chrome-win*/chrome.exe "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files/Google/Chrome/Application/chrome.exe" "$HOME"/AppData/Local/Google/Chrome/Application/chrome.exe "/c/Program Files/Microsoft/Edge/Application/msedge.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/AppData/Local/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell.exe; do [ -f "$a" ] && [ -x "$a" ] && p=$a; done; echo "$p"; })"; echo "fx=$(command -v firefox || { p=; for a in "/Applications/Firefox.app/Contents/MacOS/firefox" "/c/Program Files/Mozilla Firefox/firefox.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "zn=$(command -v zen-browser || command -v zen || { p=; for a in "/Applications/Zen.app/Contents/MacOS/zen" "/c/Program Files/Zen Browser/zen.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "nd=$(command -v node)"; echo "pp=$(command -v pdftoppm)"; echo "pi=$(command -v pdfinfo)"'
+    const where = 'echo "home=$HOME"; echo "ff=$(command -v ffmpeg)"; echo "fp=$(command -v ffprobe)"; echo "fy=$(command -v ffplay)"; echo "cl=$(command -v claude)"; echo "os=$(uname -s)"; echo "ch=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || { p=; for a in "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/* "/Applications/Chromium.app/Contents/MacOS/Chromium" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$HOME"/AppData/Local/ms-playwright/chromium-*/chrome-win*/chrome.exe "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files/Google/Chrome/Application/chrome.exe" "$HOME"/AppData/Local/Google/Chrome/Application/chrome.exe "/c/Program Files/Microsoft/Edge/Application/msedge.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell "$HOME"/AppData/Local/ms-playwright/chromium_headless_shell-*/chrome-*/*headless*shell.exe; do [ -f "$a" ] && [ -x "$a" ] && p=$a; done; echo "$p"; })"; echo "fx=$(command -v firefox || { p=; for a in "/Applications/Firefox.app/Contents/MacOS/firefox" "/c/Program Files/Mozilla Firefox/firefox.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "zn=$(command -v zen-browser || command -v zen || { p=; for a in "/Applications/Zen.app/Contents/MacOS/zen" "/c/Program Files/Zen Browser/zen.exe"; do [ -f "$a" ] && p=$a; done; echo "$p"; })"; echo "nd=$(command -v node)"; echo "nv=$(node -v 2>/dev/null)"; echo "pp=$(command -v pdftoppm)"; echo "pi=$(command -v pdfinfo)"'
     const run = (flag: string) => tryRun(['sh', flag, where], { timeoutMs: 5000 })
     const login = await run('-lc')
     const env = (login?.stdout.includes('os=') ? login : await run('-c')) ?? { stdout: '', stderr: '', exitCode: 1 }
@@ -5552,7 +5570,7 @@ export function setUp($: EngineInterface): Promise<void> {
     state.chrome = got('ch')
     state.firefox = got('fx')
     state.zen = got('zn')
-    state.node = got('nd')
+    state.node = usableNode(got('nd'), found('nv'))
     state.pdftoppm = got('pp') || (state.isMac ? '/opt/homebrew/bin/pdftoppm' : '')
     state.pdfinfo = got('pi') || (state.isMac ? '/opt/homebrew/bin/pdfinfo' : '')
     state.hasVideoTools = false

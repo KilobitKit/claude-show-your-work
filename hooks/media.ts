@@ -217,7 +217,10 @@ export async function renderPage($: EngineInterface, page: string, key: string):
   try {
     const argv = browser.kind === 'chromium' ? htmlArgv(browser.path, page, png) : bidiArgv(browser, 'shot', page, png, $.plugin.root, 17000)
     const result = await runTool($, argv, { timeoutMs: 20000 })
-    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}`)
+    if (result.exitCode !== 0 || !(await exists($, png))) {
+      const why = result.stderr.trim().split('\n').at(-1)?.slice(0, 120)
+      throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}${why ? ` (${why})` : ''}`)
+    }
     return png
   } finally {
     // A fresh browser profile, never the person's login, cookies or extensions.

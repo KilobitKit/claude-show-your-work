@@ -72,3 +72,13 @@ test('a page that cannot be rendered falls back to a screenshot shown with show_
     expect(n.message).toContain('show_image')
   }
 })
+
+test('a browser that fails to render a page says why', async () => {
+  state.chrome = '/usr/bin/google-chrome'
+  const failing = { fs: { stat: async () => { throw new Error('gone') } }, process: { run: async (argv: string[]) => {
+    if (argv[0] === 'mktemp') return { exitCode: 0, stdout: '/tmp/claude-show-your-work/page-ab12', stderr: '' }
+    if (argv[0] === 'rm') return { exitCode: 0, stdout: '', stderr: '' }
+    return { exitCode: 1, stdout: '', stderr: 'Node 22 or later is needed (no WebSocket)\n' }
+  } } } as unknown as Parameters<typeof renderPage>[0]
+  await expect(renderPage(failing, '/tmp/x/report.html', 'ab12cd')).rejects.toThrow(/couldn't be rendered by Chrome or Chromium \(Node 22 or later is needed/)
+})

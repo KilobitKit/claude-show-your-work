@@ -10,7 +10,7 @@
 //   node bidi.mjs <print|shot> <browser> <pageUrl> <outFile> <profileDir> [timeoutMs]
 //
 // Needs Node 22 or later (the global WebSocket).
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -20,6 +20,11 @@ export const listeningUrl = text => /WebDriver BiDi listening on (ws:\/\/\S+)/.e
 export const launchArgv = (browser, profile) => [
   browser, '--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0',
 ]
+
+// Windows has no process groups: taskkill ends the browser's whole tree.
+// Elsewhere the browser leads its own group (it is spawned detached).
+export const killArgv = (platform, pid) =>
+  platform === 'win32' ? ['taskkill', '/pid', String(pid), '/T', '/F'] : undefined
 
 // Quiet start: no first-run pages, update checks or telemetry in the
 // throwaway profile.
@@ -51,9 +56,13 @@ async function main([mode, browser, url, out, profile, timeoutArg]) {
   let socket
   const cleanup = () => {
     try { socket?.close() } catch {}
-    try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    const kill = killArgv(process.platform, child.pid)
+    try { if (kill) spawnSync(kill[0], kill.slice(1), { stdio: 'ignore' }); else process.kill(-child.pid, 'SIGKILL') } catch {}
     try { rmSync(profile, { recursive: true, force: true }) } catch {}
   }
+  // Stopped from outside (Claude Code quitting, or the caller's timeout coming
+  // first): the browser is in a group of its own and would outlive us.
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { cleanup(); process.exit(1) })
   let timer
   const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs) })
   try {

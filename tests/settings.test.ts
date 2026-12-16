@@ -39,7 +39,7 @@ test('the Browser row offers Auto and only the installed browsers', () => {
 test('without Node the row says why Firefox and Zen are missing', () => {
   Object.assign(state, { chrome: '/bin/chromium', firefox: '/bin/firefox', zen: '', node: '' })
   expect(browserOptions()).toStrictEqual(['auto', 'chromium'])
-  expect(browserNote()).toBe('Firefox and Zen need Node.js')
+  expect(browserNote()).toBe('Firefox and Zen need Node.js 22 or later')
   Object.assign(state, { chrome: '/bin/chromium', firefox: '', zen: '', node: '' })
   expect(browserNote()).toBe(undefined)
 })
@@ -55,4 +55,11 @@ test('choosing a browser saves it beside the switches and counts the change', as
   expect(state.queue.some(q => q.event === 'settings_changed' && (q.properties as any).$set?.browser === 'firefox')).toBe(true)
   state.isOn = false
   state.queue.length = 0
+})
+
+test('the row says why a snap Firefox and an old Node are not offered', () => {
+  Object.assign(state, { chrome: '', firefox: '/snap/bin/firefox', zen: '', node: '/bin/node' })
+  expect(browserNote()).toBe('Snap Firefox can\'t read the plugin\'s pages; install Firefox from Mozilla')
+  Object.assign(state, { chrome: '', firefox: '/bin/firefox', zen: '', node: '' })
+  expect(browserNote()).toBe('Firefox and Zen need Node.js 22 or later')
 })

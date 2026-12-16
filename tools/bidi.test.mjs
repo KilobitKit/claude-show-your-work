@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { launchArgv, listeningUrl } from '../assets/bidi.mjs'
+import { killArgv, launchArgv, listeningUrl } from '../assets/bidi.mjs'
 
 const HELPER = join(import.meta.dirname, '..', 'assets', 'bidi.mjs')
 const which = name => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
@@ -24,6 +24,30 @@ test('the browser runs headless on a throwaway profile, never attaching to an op
   assert.equal(argv[0], '/bin/firefox')
   for (const flag of ['--headless', '--no-remote', '--profile', '/t/p', '--remote-debugging-port', '0']) assert.ok(argv.includes(flag), flag)
   assert.equal(argv[argv.indexOf('--profile') + 1], '/t/p')
+})
+
+test('on Windows the browser\'s whole tree is ended with taskkill; elsewhere its process group', () => {
+  assert.deepEqual(killArgv('win32', 4321), ['taskkill', '/pid', '4321', '/T', '/F'])
+  assert.equal(killArgv('linux', 4321), undefined)
+  assert.equal(killArgv('darwin', 4321), undefined)
+})
+
+test('a helper that is itself stopped still ends its browser and removes the profile', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bidi-'))
+  // A browser that never starts remote control and would run for 30 s.
+  const stub = join(dir, 'stub-browser')
+  writeFileSync(stub, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const profile = join(dir, 'stopped.profile')
+  const child = spawn(process.execPath, [HELPER, 'print', stub, 'file:///x.html', join(dir, 'o.pdf'), profile], { stdio: 'ignore' })
+  await new Promise(r => setTimeout(r, 700))
+  const before = spawnSync('pgrep', ['-f', '--', `sleep 30`], { encoding: 'utf8' }).stdout.trim()
+  assert.notEqual(before, '')
+  child.kill('SIGTERM')
+  const code = await new Promise(r => child.on('close', r))
+  assert.notEqual(code, 0)
+  await new Promise(r => setTimeout(r, 300))
+  assert.equal(existsSync(profile), false)
+  for (const pid of before.split('\n')) assert.throws(() => process.kill(Number(pid), 0))
 })
 
 // Runs the helper; resolves with its exit code, output, the time it took and

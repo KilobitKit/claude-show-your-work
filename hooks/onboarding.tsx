@@ -6,7 +6,7 @@ import type { Shown } from '../types'
 
 import { CHOICES, choices, SETTINGS, settings, state } from './state'
 import type { ChoiceField } from './state'
-import { installedBrowsers } from './browser'
+import { installedBrowsers, isSnap } from './browser'
 import type { BrowserChoice } from './browser'
 import type { Field } from './state'
 import { act, flush, startTelemetry, track } from './telemetry'
@@ -56,7 +56,10 @@ export async function loadSettings($: EngineInterface) {
 // The Browser row: Auto, then each installed browser in Auto's order.
 export const browserOptions = (): BrowserChoice[] => ['auto', ...installedBrowsers()]
 // Why Firefox or Zen, found on this machine, isn't offered.
-export const browserNote = () => ((state.firefox || state.zen) && !state.node ? 'Firefox and Zen need Node.js' : undefined)
+export function browserNote() {
+  if (isSnap(state.firefox) || isSnap(state.zen)) return "Snap Firefox can't read the plugin's pages; install Firefox from Mozilla"
+  return (state.firefox || state.zen) && !state.node ? 'Firefox and Zen need Node.js 22 or later' : undefined
+}
 
 // Saving and counting, apart from the redraw so it can be tested: the test
 // harness has no atoms.

@@ -13,8 +13,20 @@ export type Browser = { kind: BrowserKind; path: string }
 // who has one, then Zen, then Firefox.
 const ORDER: BrowserKind[] = ['chromium', 'zen', 'firefox']
 
-const pathOf = (kind: BrowserKind) =>
-  kind === 'chromium' ? state.chrome : state.node ? (kind === 'zen' ? state.zen : state.firefox) : ''
+// A snap's private /tmp hides the plugin's pages and profile from it.
+export const isSnap = (path: string) => path.startsWith('/snap/')
+
+const pathOf = (kind: BrowserKind) => {
+  if (kind === 'chromium') return state.chrome
+  const path = kind === 'zen' ? state.zen : state.firefox
+  return state.node && !isSnap(path) ? path : ''
+}
+
+// The helper needs Node 22 or later (its global WebSocket); older counts as none.
+export const usableNode = (path: string, version: string) => {
+  const major = Number(/^v(\d+)\./.exec(version.trim())?.[1] ?? 0)
+  return path && major >= 22 ? path : ''
+}
 
 export const installedBrowsers = (): BrowserKind[] => ORDER.filter(kind => !!pathOf(kind))
 

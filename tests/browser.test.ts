@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { state } from '../hooks/state'
-import { bidiArgv, browserOpenArgv, hasBrowser, installedBrowsers, pickBrowser } from '../hooks/browser'
+import { bidiArgv, browserOpenArgv, hasBrowser, installedBrowsers, pickBrowser, usableNode } from '../hooks/browser'
 
 function found(o: { chrome?: boolean; firefox?: boolean; zen?: boolean; node?: boolean }) {
   state.chrome = o.chrome ? '/usr/bin/chromium' : ''
@@ -78,4 +78,21 @@ test('HTML pages are offered whenever any browser can render them', () => {
   expect(hasBrowser()).toBe(true)
   found({ zen: true })
   expect(hasBrowser()).toBe(false)
+})
+
+test('Node older than 22 counts as no Node: the helper needs its WebSocket', () => {
+  expect(usableNode('/usr/bin/node', 'v18.19.1')).toBe('')
+  expect(usableNode('/usr/bin/node', 'v20.11.0')).toBe('')
+  expect(usableNode('/usr/bin/node', 'v22.0.0')).toBe('/usr/bin/node')
+  expect(usableNode('/usr/bin/node', 'v26.12.1')).toBe('/usr/bin/node')
+  expect(usableNode('/usr/bin/node', '')).toBe('')
+  expect(usableNode('', 'v22.1.0')).toBe('')
+})
+
+test('a snap Firefox or Zen is not offered: its private /tmp hides the plugin\'s pages', () => {
+  found({ node: true })
+  state.firefox = '/snap/bin/firefox'
+  expect(installedBrowsers()).toStrictEqual([])
+  expect(pickBrowser('firefox')).toBe(undefined)
+  state.firefox = ''
 })
