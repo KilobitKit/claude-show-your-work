@@ -4545,6 +4545,13 @@ export const SETTINGS = [
   { field: 'dark_documents', title: 'Document theme', options: ['Dark', 'Light'], text: 'Markdown and Mermaid pages on a dark or a white page' },
 ] as const
 export type Field = (typeof SETTINGS)[number]['field']
+// Rows with more than two options, kept in the same store object as strings.
+// Only the installed browsers are offered (onboarding.tsx, browserOptions).
+export const CHOICES = [
+  { field: 'browser', title: 'Browser', options: [['auto', 'Auto'], ['chromium', 'Chromium'], ['firefox', 'Firefox'], ['zen', 'Zen']] },
+] as const
+export type ChoiceField = (typeof CHOICES)[number]['field']
+export const choices: { browser: BrowserChoice } = { browser: 'auto' }
 // Each switch is true on its first option, the default.
 export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true, dark_documents: true }
 
@@ -4918,6 +4925,29 @@ export async function loadSettings($: EngineInterface) {
   const saved = ((await $.store.get('settings')) ?? {}) as Partial<Record<Field, unknown>>
   if (typeof saved.usage_stats !== 'boolean' && earlierNo(await $.store.get('consent'), await $.store.get('statsOff'), null).isStatsOff) settings.usage_stats = false
   for (const { field } of SETTINGS) if (typeof saved[field] === 'boolean') settings[field] = saved[field] as boolean
+  // A value this version doesn't offer (a newer one's, or none) is Auto.
+  const browser = (saved as Record<string, unknown>).browser
+  choices.browser = CHOICES[0].options.some(([value]) => value === browser) ? browser as BrowserChoice : 'auto'
+}
+
+// The Browser row: Auto, then each installed browser in Auto's order.
+export const browserOptions = (): BrowserChoice[] => ['auto', ...installedBrowsers()]
+// Why Firefox or Zen, found on this machine, isn't offered.
+export const browserNote = () => ((state.firefox || state.zen) && !state.node ? 'Firefox and Zen need Node.js' : undefined)
+
+// Saving and counting, apart from the redraw so it can be tested: the test
+// harness has no atoms.
+export async function recordChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+  await loadSettings($)
+  choices[field] = value
+  act(`setting_${field}_${value}`)
+  await $.store.set('settings', { ...settings, ...choices })
+  track('settings_changed', { $set: { [field]: value } })
+}
+
+async function switchChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+  await recordChoice($, field, value)
+  await update($, welcome, n => n + 1)
 }
 
 async function switchSetting($: EngineInterface, field: Field, value: boolean) {
@@ -4925,7 +4955,7 @@ async function switchSetting($: EngineInterface, field: Field, value: boolean) {
   await loadSettings($)
   settings[field] = value
   act(`setting_${field}_${value ? 'first' : 'second'}`)
-  await $.store.set('settings', { ...settings })
+  await $.store.set('settings', { ...settings, ...choices })
   // The profile keeps the install's current choice of update channel.
   if (field === 'stable_updates') track('settings_changed', { $set: { update_channel: value ? 'stable' : 'latest' } })
   if (field === 'standard_size') {
@@ -5149,9 +5179,42 @@ function SettingRows(ui: Ui, $: EngineInterface) {
           })}
         </Box>
       ))}
+      {ChoiceRows(ui, $, first)}
       <Box marginTop={1}><Text dimColor>Usage data is anonymous and helps fix bugs and improve the product experience. No sensitive data is ever shared.</Text></Box>
     </Box>
   )
+}
+
+// The rows with more than two options, in the same look: Auto first, in green,
+// the rest in orange, each slot as wide as its label so choosing moves nothing.
+function ChoiceRows(ui: Ui, $: EngineInterface, first: number) {
+  const { Box, Text, Button } = ui
+  const note = browserNote()
+  return CHOICES.map(c => {
+    const offered = browserOptions()
+    const options = c.options.filter(([value]) => offered.includes(value))
+    return (
+      <Box key={`row-${c.field}`} flexDirection="row">
+        <Box width={24} flexShrink={0}><Text dimColor>{c.title}</Text></Box>
+        {options.map(([value, label], k) => {
+          const isChosen = choices[c.field] === value
+          const text = `${isChosen ? '●' : '○'} ${label}`
+          return (
+            <Box key={`slot-${c.field}-${value}`} width={k === 0 ? first : label.length + 4} flexShrink={0}>
+              {state.canColourButtons ? (
+                <Button key={`${c.field}-${value}`} plain label={text} onPress={() => void switchChoice($, c.field, value)}>
+                  <Text color={k === 0 ? 'success' : 'claude'} dimColor={!isChosen}>{text}</Text>
+                </Button>
+              ) : (
+                <Button key={`${c.field}-${value}`} plain {...(isChosen ? {} : { dimColor: true })} label={text} onPress={() => void switchChoice($, c.field, value)} />
+              )}
+            </Box>
+          )
+        })}
+        {note ? <Text dimColor>{note}</Text> : null}
+      </Box>
+    )
+  })
 }
 
 // The welcome row: the opening in the real player, with its side list, then

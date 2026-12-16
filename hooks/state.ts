@@ -2,6 +2,7 @@
 // player's and tour's progress, and the settings.
 import type { EngineInterface } from 'claude-code'
 
+import type { BrowserChoice } from './browser'
 import type { Cell } from './layout'
 import type { DrawCause } from './player'
 import type { Event, Props } from './telemetry'
@@ -118,6 +119,13 @@ export const SETTINGS = [
   { field: 'dark_documents', title: 'Document theme', options: ['Dark', 'Light'], text: 'Markdown and Mermaid pages on a dark or a white page' },
 ] as const
 export type Field = (typeof SETTINGS)[number]['field']
+// Rows with more than two options, kept in the same store object as strings.
+// Only the installed browsers are offered (onboarding.tsx, browserOptions).
+export const CHOICES = [
+  { field: 'browser', title: 'Browser', options: [['auto', 'Auto'], ['chromium', 'Chromium'], ['firefox', 'Firefox'], ['zen', 'Zen']] },
+] as const
+export type ChoiceField = (typeof CHOICES)[number]['field']
+export const choices: { browser: BrowserChoice } = { browser: 'auto' }
 // Each switch is true on its first option, the default.
 export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true, dark_documents: true }
 
