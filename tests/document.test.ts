@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { state } from '../hooks/state'
+import { settings, state } from '../hooks/state'
 
 import { docErrorOf, docPage, docPageCount, docPrintArgv, documentHtml, domIsReady, domHasError, isDocument, markdownBody, pdfInfoArgv, pdfPageArgv, prepareDocument } from '../hooks/document'
 import { toolLine } from '../hooks/player'
@@ -112,8 +112,10 @@ test('the page is readable on screen and unchanged in print', () => {
   // Set in Nunito, shipped with the plugin so pages render offline.
   expect(page).toContain('src:url("file:///plugin/assets/vendor/nunito-latin.woff2")')
   expect(page).toContain('font:16px/1.7 Nunito,')
-  // Print (the card): the screen box steps aside for the page margins.
-  expect(page).toContain('@media print{body{padding:0;max-width:none;margin:0}}')
+  // Print (the card): the page margins are body padding, so a dark page
+  // fills the sheet; @page itself has none.
+  expect(page).toContain('@page{margin:0}')
+  expect(page).toContain('@media print{body{padding:22mm 24mm;max-width:none;margin:0}}')
 })
 
 test('images show: inline, by reference and embedded, and no other scheme', () => {
@@ -227,4 +229,38 @@ test('a pdf shown again reuses its pages without new work', async () => {
   const after = m.runs.slice(before)
   expect(after.every(a => a[0] === '/usr/bin/pdfinfo')).toBe(true)
   expect(m.runs.some(a => a[0] === '/usr/bin/pdftoppm' && a !== m.runs.find(r => r[0] === '/usr/bin/pdftoppm'))).toBe(false)
+})
+
+test('a document page is dark by default: dark page, ink, mermaid theme and no white print margin', () => {
+  const html = documentHtml('# T', 'T', '/b', '/m/mermaid.min.js')
+  expect(html).toContain("theme:'dark'")
+  expect(html).toContain('color-scheme:dark')
+  expect(html).toContain('print-color-adjust:exact')
+  expect(html).toContain('@page{margin:0}')
+  expect(html).toContain('--paper:#16181d')
+  expect(html).toContain('html{background:var(--paper)')
+  expect(html).toContain('@media print{body{padding:22mm 24mm')
+})
+
+test('a light document page keeps the white page and the neutral mermaid theme', () => {
+  const html = documentHtml('# T', 'T', '/b', '/m/mermaid.min.js', false, 'light')
+  expect(html).toContain("theme:'neutral'")
+  expect(html).toContain('--paper:#fff')
+  expect(html).not.toContain('color-scheme:dark')
+  expect(html).toContain('@page{margin:0}')
+  expect(html).toContain('@media print{body{padding:22mm 24mm')
+})
+
+test('the theme is part of a printed document\'s cache name, not a pdf\'s', async () => {
+  const m = docMachine()
+  settings.dark_documents = false
+  try {
+    const light = await prepareDocument(m.fake as any, '/tmp/notes/readme.md', 'Readme')
+    expect(light.pages!.dir).toContain('-light-')
+    settings.dark_documents = true
+    const dark = await prepareDocument(m.fake as any, '/tmp/notes/readme.md', 'Readme')
+    expect(dark.pages!.dir).toContain('-dark-')
+    const pdf = await prepareDocument(m.fake as any, '/tmp/report.pdf', 'Report')
+    expect(pdf.pages!.dir).not.toMatch(/-(dark|light)-/)
+  } finally { settings.dark_documents = true }
 })

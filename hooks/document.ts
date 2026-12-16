@@ -6,7 +6,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Shown } from '../types'
 
-import { fileUrl, runTool, state } from './state'
+import { fileUrl, runTool, settings, state } from './state'
 
 export const DOCUMENT = /\.(pdf|md|markdown|mmd|mermaid)$/i
 export const isDocument = (path: string) => DOCUMENT.test(path)
@@ -136,20 +136,29 @@ function parseMarkdown(text: string): { body: string; diagrams: string[] } {
 const scriptJson = (xs: string[]) =>
   JSON.stringify(xs).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 
-export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false): string {
+// The page's colours. Dark fills the whole sheet, margins included: the
+// margins are body padding (@page has none), since browsers print @page
+// margins in white whatever the page's background.
+const THEMES = {
+  dark: ':root{color-scheme:dark;--paper:#16181d;--ink:#e6e8ec;--dim:#9aa3b2;--line:#2c3038;--wash:#1f2228;--link:#8ab4f8}',
+  light: ':root{--paper:#fff;--ink:#14161a;--dim:#5d6573;--line:#e4e7eb;--wash:#f4f5f7;--link:#0b57d0}',
+}
+export type DocTheme = keyof typeof THEMES
+
+export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false, theme: DocTheme = 'dark'): string {
   const parsed = bare ? { body: '<div class="mmd wide" data-i="0"></div>', diagrams: [text] } : parseMarkdown(text)
   const body = parsed.body
   const graphs = scriptJson(parsed.diagrams)
   const fontDir = mermaidPath.replace(/[^/\\]*$/, '')
   const doc = `<!doctype html><meta charset="utf-8"><title>${escapeText(title)}</title>
 <base href="${fileUrl(base)}">
-<style>@page{margin:22mm 24mm}
+<style>@page{margin:0}
 @font-face{font-family:Nunito;font-weight:200 1000;font-display:block;src:url("${fileUrl(fontDir)}nunito-latin.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:Nunito;font-weight:200 1000;font-display:block;src:url("${fileUrl(fontDir)}nunito-latin-ext.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
-:root{--ink:#14161a;--dim:#5d6573;--line:#e4e7eb;--wash:#f4f5f7}
-html{-webkit-text-size-adjust:100%}
+${THEMES[theme]}
+html{background:var(--paper);-webkit-text-size-adjust:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:16px/1.7 Nunito,-apple-system,'Segoe UI',Helvetica,sans-serif;margin:0 auto;padding:56px 72px 64px;max-width:860px;box-sizing:border-box;color:var(--ink);-webkit-font-smoothing:antialiased;${bare ? 'text-align:center' : ''}}
-@media print{body{padding:0;max-width:none;margin:0}}
+@media print{body{padding:22mm 24mm;max-width:none;margin:0}}
 h1,h2,h3,h4{font-weight:800;line-height:1.18;letter-spacing:-.015em;margin:2em 0 .55em;break-after:avoid}
 h1{font-size:3em;line-height:1.05;letter-spacing:-.03em;margin:0 0 .45em}
 h1+p{font-size:1.2em;line-height:1.55;color:var(--dim);margin-bottom:1.6em}
@@ -164,12 +173,12 @@ blockquote{margin:1.6em 0;padding:.1em 0 .1em 1.1em;border-left:3px solid var(--
 table{border-collapse:collapse;width:100%;margin:1.4em 0;font-variant-numeric:tabular-nums}
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line)}th{font-weight:800;border-bottom:1.5px solid var(--ink)}
 td:not(:first-child),th:not(:first-child){text-align:right}
-a{color:#0b57d0;text-decoration:none}a:hover{text-decoration:underline}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
 hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
 .mmd{margin:1.4em 0}.mmd.wide{margin:0}.mmd svg{max-width:100%}</style>
 ${body}
 <script src="${fileUrl(mermaidPath)}"></script>
-<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'neutral'});
+<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'${theme === 'dark' ? 'dark' : 'neutral'}'});
 const G=${graphs};const all=[...document.querySelectorAll('.mmd')];
 (async()=>{for(const el of all){try{el.innerHTML=(await mermaid.render('m'+el.dataset.i,G[+el.dataset.i])).svg}catch(e){el.innerHTML='<pre class="mmd-error"></pre>';el.dataset.error=String(e)}el.removeAttribute('data-i')}
 const ok=!document.querySelector('.mmd-error');document.documentElement.setAttribute('data-syw-document',ok?'ready':'error');document.title='R'+all.length+(ok?'':'E')})()</script>`
@@ -222,7 +231,7 @@ import { exists, identityOf, isGone, keyOf, pngSize } from './media'
 // The rendered page's look. Bump this when documentHtml's output changes:
 // the cache folder's name carries it, so every file re-renders once with the
 // new look while the old folders wait for the week-old cleanup.
-const DOC_STYLE = 'v3'
+const DOC_STYLE = 'v4'
 
 function mermaidAsset($: EngineInterface) { return `${$.plugin.root}/assets/vendor/mermaid.min.js` }
 
@@ -239,7 +248,9 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
   if (printed && !state.chrome) throw new Error(docErrorOf('chrome', name).message)
 
   const id = ((await identityOf($, originOf ?? real).catch(() => undefined) ?? keyOf(originOf ?? real)).slice(0, 10))
-  const dir = `${state.TMP}/d-${DOC_STYLE}-${id}`
+  const theme: DocTheme = settings.dark_documents ? 'dark' : 'light'
+  // A theme switch prints anew; a PDF file looks the same in either.
+  const dir = `${state.TMP}/d-${DOC_STYLE}-${printed ? `${theme}-` : ''}${id}`
   const html = `${dir}.html`
   const pdf = printed ? `${dir}.pdf` : real
   const first = `${dir}/f00001.png`
@@ -264,7 +275,7 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
       const base = real.slice(0, real.lastIndexOf('/'))
       const partHtml = `${dir}.${attempt}.html`
       const partPdf = `${dir}.${attempt}.part.pdf`
-      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real)))
+      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme))
       const print = await runTool($, docPrintArgv(state.chrome, partHtml, partPdf), { timeoutMs: DOC_TIMEOUT_MS })
       await runTool($, ['rm', '-rf', '--', `${partPdf}.profile`]).catch(() => undefined)
       if (print.exitCode !== 0) throw new Error(docErrorOf(`the browser could not print it (${print.stderr.trim().slice(0, 120)})`, name).message)
