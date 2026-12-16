@@ -4,6 +4,7 @@ What's broken or unproven, and what was fixed and why, so nobody has to find the
 
 ## Open
 
+- **Firefox and Zen are slower than Chromium, and unproven off Linux.** A print or screenshot through `assets/bidi.mjs` takes about 2–2.5 s against well under a second (Firefox 162, Zen 1.26b, Linux). macOS (`open -a <App>.app` for Open) and Windows (`zen.exe`/`firefox.exe` under Program Files) are written but not run. A Node older than 22 has no `WebSocket`: Firefox and Zen are still offered and each render fails saying so.
 - **A heavy clip can still drop frames while the machine is busy.** A 60 Mbit/s 1080p H.264 clip decodes at about 4x real time on a quiet M-series Mac, but beside a render the decoder gets what CPU is left; playback then keeps real time by skipping frames (muted) or holds picture and sound together (with sound). Measured fairly only with a fixed load (`yes` processes, versions alternated, frames folders cleared between runs): renders' load swings from 18 to 145 and drowns any difference.
 - **A clip's first-size copy can linger.** When the window size changes right after a clip is shown, the frames cut at the first size stay in their folder (no player draws them) until the 500 MB trim or the week-old cleanup.
 - **A jump outside the window takes 0.5 to 1.7 s** (ffmpeg opening the clip and decoding from the keyframe before the spot). The frame on screen stays until the new one is drawn.

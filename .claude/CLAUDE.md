@@ -7,6 +7,7 @@ A Claude Code plugin that draws pictures and videos in the chat, in Ghostty and 
 - `state.ts`: what more than one module reads or changes
 - `setup.ts`: temp folder, ffmpeg and the terminal, found at session start
 - `layout.ts`: sizing, and fitting text to a width
+- `browser.ts`: which browser prints, screenshots and opens pages (Chromium, Firefox, Zen); Firefox and Zen go through `assets/bidi.mjs`, a Node WebDriver BiDi helper
 - `media.ts`: preparing pictures and videos, frames, the side-by-side clip, the frame cache
 - `history.ts`: version history and the shown item behind a result's marker
 - `player.tsx`: playback and the player's components

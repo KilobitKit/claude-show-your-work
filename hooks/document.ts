@@ -138,8 +138,9 @@ const scriptJson = (xs: string[]) =>
   JSON.stringify(xs).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 
 // The page's colours. Dark fills the whole sheet, margins included: the
-// margins are body padding (@page has none), since browsers print @page
-// margins in white whatever the page's background.
+// margins are body padding (@page has none), since Firefox prints @page
+// margins white whatever the page's background. The padding is cloned onto
+// every page, or pages after the first would run to the edge.
 const THEMES = {
   dark: ':root{color-scheme:dark;--paper:#16181d;--ink:#e6e8ec;--dim:#9aa3b2;--line:#2c3038;--wash:#1f2228;--link:#8ab4f8}',
   light: ':root{--paper:#fff;--ink:#14161a;--dim:#5d6573;--line:#e4e7eb;--wash:#f4f5f7;--link:#0b57d0}',
@@ -159,7 +160,7 @@ export function documentHtml(text: string, title: string, base: string, mermaidP
 ${THEMES[theme]}
 html{background:var(--paper);-webkit-text-size-adjust:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:16px/1.7 Nunito,-apple-system,'Segoe UI',Helvetica,sans-serif;margin:0 auto;padding:56px 72px 64px;max-width:860px;box-sizing:border-box;color:var(--ink);-webkit-font-smoothing:antialiased;${bare ? 'text-align:center' : ''}}
-@media print{body{padding:22mm 24mm;max-width:none;margin:0}}
+@media print{body{padding:22mm 24mm;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:none;margin:0}}
 h1,h2,h3,h4{font-weight:800;line-height:1.18;letter-spacing:-.015em;margin:2em 0 .55em;break-after:avoid}
 h1{font-size:3em;line-height:1.05;letter-spacing:-.03em;margin:0 0 .45em}
 h1+p{font-size:1.2em;line-height:1.55;color:var(--dim);margin-bottom:1.6em}

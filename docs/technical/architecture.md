@@ -15,6 +15,7 @@ How a picture or video gets from Claude's tool call to the terminal, and which m
 | `player.tsx` | Playback (timer, frame swaps, seek, compare) and the components that draw the player |
 | `sound.ts` | A video's sound: the stream check, the cut sound file, ffplay and its clock |
 | `tmux.ts` | Inside tmux: turns on `allow-passthrough` for the pane and forwards Claude Code's picture commands, wrapped, through `pipe-pane` |
+| `browser.ts` | Which browser prints documents, screenshots HTML pages and opens them: what was found, the Browser setting's Auto order (Chromium, Zen, Firefox), and the Firefox/Zen commands through `assets/bidi.mjs` |
 | `onboarding.tsx`, `tour.ts` | The settings pane, the welcome and the tour |
 | `updater.ts` | The daily update check and moves between Stable and Latest |
 | `telemetry.ts` | Anonymous usage counts (PostHog) |

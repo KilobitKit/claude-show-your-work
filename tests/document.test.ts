@@ -115,7 +115,8 @@ test('the page is readable on screen and unchanged in print', () => {
   // Print (the card): the page margins are body padding, so a dark page
   // fills the sheet; @page itself has none.
   expect(page).toContain('@page{margin:0}')
-  expect(page).toContain('@media print{body{padding:22mm 24mm;max-width:none;margin:0}}')
+  // ...repeated on every page, or pages after the first run to the edge.
+  expect(page).toContain('@media print{body{padding:22mm 24mm;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:none;margin:0}}')
 })
 
 test('images show: inline, by reference and embedded, and no other scheme', () => {
