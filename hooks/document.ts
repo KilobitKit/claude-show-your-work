@@ -6,7 +6,8 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Shown } from '../types'
 
-import { fileUrl, runTool, settings, state } from './state'
+import { choices, fileUrl, runTool, settings, state } from './state'
+import { bidiArgv, pickBrowser } from './browser'
 
 export const DOCUMENT = /\.(pdf|md|markdown|mmd|mermaid)$/i
 export const isDocument = (path: string) => DOCUMENT.test(path)
@@ -205,7 +206,7 @@ export const docPrintArgv = (chrome: string, html: string, pdf: string) => [
 // How a document's preparation failed, in words the person and Claude get.
 export const docErrorOf = (why: string, name: string) => {
   if (why === 'poppler') return { kind: 'other' as const, message: `documents need poppler's pdftoppm and pdfinfo, which aren't installed. Install them (for example \`sudo apt install poppler-utils\` or \`brew install poppler\`), restart Claude Code, then show ${name} again.` }
-  if (why === 'chrome') return { kind: 'other' as const, message: `markdown documents need Chrome or Chromium, and none was found. Install one, restart Claude Code, then show ${name} again.` }
+  if (why === 'chrome') return { kind: 'other' as const, message: `markdown documents need a browser (Chrome, Chromium, Firefox or Zen; Firefox and Zen also need Node.js), and none was found. Install one, restart Claude Code, then show ${name} again.` }
   if (why === 'pages') return { kind: 'other' as const, message: `${name} has more than ${DOC_MAX_PAGES} pages, more than the player shows. Show a shorter extract of it instead.` }
   if (why === 'mermaid') return { kind: 'other' as const, message: `${name} has a Mermaid diagram that could not be drawn, so the document was not shown. Fix the diagram's syntax and show it again.` }
   return { kind: 'other' as const, message: `${name} couldn't be read as a document: ${why}` }
@@ -245,12 +246,14 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
   const name = real.split('/').pop() || real
   if (!(await exists($, state.pdftoppm)) || !(await exists($, state.pdfinfo))) throw new Error(docErrorOf('poppler', name).message)
   const printed = isPrinted(real)
-  if (printed && !state.chrome) throw new Error(docErrorOf('chrome', name).message)
+  const browser = printed ? pickBrowser(choices.browser) : undefined
+  if (printed && !browser) throw new Error(docErrorOf('chrome', name).message)
 
   const id = ((await identityOf($, originOf ?? real).catch(() => undefined) ?? keyOf(originOf ?? real)).slice(0, 10))
   const theme: DocTheme = settings.dark_documents ? 'dark' : 'light'
   // A theme switch prints anew; a PDF file looks the same in either.
-  const dir = `${state.TMP}/d-${DOC_STYLE}-${printed ? `${theme}-` : ''}${id}`
+  // Each browser breaks lines a little differently: its pages are its own.
+  const dir = `${state.TMP}/d-${DOC_STYLE}-${browser ? `${theme}-${browser.kind}-` : ''}${id}`
   const html = `${dir}.html`
   const pdf = printed ? `${dir}.pdf` : real
   const first = `${dir}/f00001.png`
@@ -276,7 +279,10 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
       const partHtml = `${dir}.${attempt}.html`
       const partPdf = `${dir}.${attempt}.part.pdf`
       await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme))
-      const print = await runTool($, docPrintArgv(state.chrome, partHtml, partPdf), { timeoutMs: DOC_TIMEOUT_MS })
+      const argv = browser!.kind === 'chromium'
+        ? docPrintArgv(browser!.path, partHtml, partPdf)
+        : bidiArgv(browser!, 'print', partHtml, partPdf, $.plugin.root, DOC_TIMEOUT_MS - 3000)
+      const print = await runTool($, argv, { timeoutMs: DOC_TIMEOUT_MS })
       await runTool($, ['rm', '-rf', '--', `${partPdf}.profile`]).catch(() => undefined)
       if (print.exitCode !== 0) throw new Error(docErrorOf(`the browser could not print it (${print.stderr.trim().slice(0, 120)})`, name).message)
       if (domHasError(print.stdout) || !domIsReady(print.stdout)) throw new Error(docErrorOf('mermaid', name).message)

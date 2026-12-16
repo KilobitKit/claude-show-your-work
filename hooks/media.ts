@@ -4,7 +4,8 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Check, Frames, Shown } from '../types'
 
-import { fileUrl, runTool, state } from './state'
+import { choices, fileUrl, runTool, state } from './state'
+import { bidiArgv, pickBrowser } from './browser'
 import { frameWidth, PX_MAX, SIDEBAR, unmeasuredWidth } from './layout'
 import { debug } from './diagnostics'
 
@@ -207,14 +208,16 @@ export const htmlArgv = (chrome: string, page: string, png: string) => [
   '--virtual-time-budget=1000', `--screenshot=${png}`, fileUrl(page),
 ]
 export async function renderPage($: EngineInterface, page: string, key: string): Promise<string> {
-  if (!state.chrome) throw new Error('pages need Chrome or Chromium')
+  const browser = pickBrowser(choices.browser)
+  if (!browser) throw new Error('pages need Chrome or Chromium')
   const folder = await runTool($, ['mktemp', '-d', `${state.TMP}/page-XXXXXX`])
   const dir = folder.stdout.trim()
   if (folder.exitCode !== 0 || !dir.startsWith(`${state.TMP}/page-`)) throw new Error("the page couldn't be rendered: could not create its temporary folder")
   const png = `${dir}/page-${key}.png`
   try {
-    const result = await runTool($, htmlArgv(state.chrome, page, png), { timeoutMs: 20000 })
-    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error("the page couldn't be rendered by Chrome or Chromium")
+    const argv = browser.kind === 'chromium' ? htmlArgv(browser.path, page, png) : bidiArgv(browser, 'shot', page, png, $.plugin.root, 17000)
+    const result = await runTool($, argv, { timeoutMs: 20000 })
+    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}`)
     return png
   } finally {
     // A fresh browser profile, never the person's login, cookies or extensions.
@@ -416,8 +419,8 @@ export function noticeOf(err: unknown, path: string, homeDir = ''): Notice {
   }
   if (/pages need Chrome or Chromium/i.test(raw)) return {
     kind: 'other', title: 'Pages need a browser',
-    text: `${name} is an HTML page, and no Chrome or Chromium was found to render it. Copy the prompt and paste it to Claude to install one, or install it yourself.`,
-    message: `${shown} is an HTML page, and no Chrome or Chromium was found to render it. Screenshot it with headless Playwright instead and show that with show_image.`,
+    text: `${name} is an HTML page, and no browser (Chrome, Chromium, Firefox or Zen) was found to render it. Copy the prompt and paste it to Claude to install one, or install it yourself.`,
+    message: `${shown} is an HTML page, and no browser (Chrome, Chromium, Firefox or Zen) was found to render it. Screenshot it with headless Playwright instead and show that with show_image.`,
     prompt: `Install Google Chrome or Chromium for me, then restart Claude Code. After that, show ${shown} to me again.`,
   }
   // A page Chrome couldn't render still reaches the person as a picture.

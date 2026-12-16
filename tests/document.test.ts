@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { settings, state } from '../hooks/state'
+import { choices, settings, state } from '../hooks/state'
 
 import { docErrorOf, docPage, docPageCount, docPrintArgv, documentHtml, domIsReady, domHasError, isDocument, markdownBody, pdfInfoArgv, pdfPageArgv, prepareDocument } from '../hooks/document'
 import { toolLine } from '../hooks/player'
@@ -151,6 +151,10 @@ function docMachine(o: { pages?: number; dom?: string; md?: string; failPrint?: 
     },
     process: { run: (argv: string[]) => {
       runs.push(argv)
+      if (argv[1] === '/plugin/assets/bidi.mjs') {
+        made.add(argv[5]!)
+        return Promise.resolve({ exitCode: 0, stdout: o.dom ?? '<html data-syw-document="ready"></html>', stderr: '' })
+      }
       if (argv[0] === '/usr/bin/pdfinfo') return Promise.resolve({ exitCode: 0, stdout: `Pages:        ${o.pages ?? 2}\n`, stderr: '' })
       if (argv.includes('--print-to-pdf=')) {
         if (o.failPrint) return Promise.resolve({ exitCode: 1, stdout: '', stderr: 'chrome died' })
@@ -263,4 +267,32 @@ test('the theme is part of a printed document\'s cache name, not a pdf\'s', asyn
     const pdf = await prepareDocument(m.fake as any, '/tmp/report.pdf', 'Report')
     expect(pdf.pages!.dir).not.toMatch(/-(dark|light)-/)
   } finally { settings.dark_documents = true }
+})
+
+test('with Zen chosen, markdown prints through the BiDi helper and is cached apart from Chromium\'s', async () => {
+  const m = docMachine()
+  Object.assign(state, { zen: '/usr/bin/zen-browser', node: '/usr/bin/node' })
+  choices.browser = 'zen'
+  try {
+    const shown = await prepareDocument(m.fake as any, '/tmp/notes/zen.md', 'Zen')
+    const print = m.runs.find(a => a[1] === '/plugin/assets/bidi.mjs')!
+    expect(print.slice(0, 4)).toStrictEqual(['/usr/bin/node', '/plugin/assets/bidi.mjs', 'print', '/usr/bin/zen-browser'])
+    expect(m.runs.some(a => a.some(arg => String(arg).startsWith('--print-to-pdf=')))).toBe(false)
+    expect(shown.pages!.dir).toContain('-dark-zen-')
+  } finally { choices.browser = 'auto'; Object.assign(state, { zen: '', node: '' }) }
+})
+
+test('a Zen print whose diagrams never drew says so, as Chromium\'s does', async () => {
+  const m = docMachine({ dom: '<html data-syw-document="error"></html>' })
+  Object.assign(state, { zen: '/usr/bin/zen-browser', node: '/usr/bin/node' })
+  choices.browser = 'zen'
+  try {
+    await expect(prepareDocument(m.fake as any, '/tmp/zbad.md', 'Bad')).rejects.toThrow(/could not be drawn/i)
+  } finally { choices.browser = 'auto'; Object.assign(state, { zen: '', node: '' }) }
+})
+
+test('with no browser at all, markdown names every browser it can use', async () => {
+  const m = docMachine()
+  state.chrome = ''
+  await expect(prepareDocument(m.fake as any, '/tmp/none.md', 'None')).rejects.toThrow(/Chrome, Chromium, Firefox or Zen/)
 })

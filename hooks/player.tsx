@@ -4,7 +4,8 @@ import type { EngineInterface, Timer } from 'claude-code'
 
 import type { Check, KeyChange, Shown, Summary } from '../types'
 
-import { runTool, settings, state } from './state'
+import { choices, runTool, settings, state } from './state'
+import { browserOpenArgv, pickBrowser } from './browser'
 import { clock, drawBox, layoutOf, oneLine, pagesOf, pixelsFor, PX_MAX, remeasure, SIDE, SIDEBAR, sizeFor, sizeStep, tabLabel, targetBox, wrapWords } from './layout'
 import { debug, event, isWiderThanBox, problem } from './diagnostics'
 import { act, track } from './telemetry'
@@ -1714,10 +1715,17 @@ export async function Viewer(
         // in an image viewer: the same engine that rendered the preview, as
         // a standalone viewer with no tabs and no desktop file-handler say.
         // A headless shell has no window: the default browser opens it then.
-        const artifact = (rendered || (page && /\.html?$/i.test(source))) && state.chrome && !state.isMac && !/headless[_-]?shell$/i.test(state.chrome)
-        const argv = artifact
-          ? ['sh', '-c', OPEN_SH, 'sh', ...htmlOpenArgv(state.chrome, target!)]
-          : openArgv(target ?? source)
+        // Firefox or Zen, when chosen, opens it as a page of the person's own
+        // browser instead.
+        const isPageLike = !!(rendered || (page && /\.html?$/i.test(source)))
+        const browser = isPageLike ? pickBrowser(choices.browser) : undefined
+        const own = browser && browser.kind !== 'chromium' ? browserOpenArgv(browser, target!) : undefined
+        const artifact = browser?.kind === 'chromium' && !state.isMac && !/headless[_-]?shell$/i.test(browser.path)
+        const argv = own
+          ? (state.isMac ? own : ['sh', '-c', OPEN_SH, 'sh', ...own])
+          : artifact
+            ? ['sh', '-c', OPEN_SH, 'sh', ...htmlOpenArgv(browser!.path, target!)]
+            : openArgv(target ?? source)
         void runTool($, argv).then(r =>
           $.ui.toast(r.exitCode === 0 ? `Opened ${(target ?? source.split('/').pop()!).slice(0, 60)}` : openFailure(r, target ? 'web pages' : media.kind === 'video' ? 'videos' : media.kind === 'audio' ? 'audio files' : 'pictures', target ?? source)),
         )

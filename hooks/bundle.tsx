@@ -516,14 +516,16 @@ export const htmlArgv = (chrome: string, page: string, png: string) => [
   '--virtual-time-budget=1000', `--screenshot=${png}`, fileUrl(page),
 ]
 export async function renderPage($: EngineInterface, page: string, key: string): Promise<string> {
-  if (!state.chrome) throw new Error('pages need Chrome or Chromium')
+  const browser = pickBrowser(choices.browser)
+  if (!browser) throw new Error('pages need Chrome or Chromium')
   const folder = await runTool($, ['mktemp', '-d', `${state.TMP}/page-XXXXXX`])
   const dir = folder.stdout.trim()
   if (folder.exitCode !== 0 || !dir.startsWith(`${state.TMP}/page-`)) throw new Error("the page couldn't be rendered: could not create its temporary folder")
   const png = `${dir}/page-${key}.png`
   try {
-    const result = await runTool($, htmlArgv(state.chrome, page, png), { timeoutMs: 20000 })
-    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error("the page couldn't be rendered by Chrome or Chromium")
+    const argv = browser.kind === 'chromium' ? htmlArgv(browser.path, page, png) : bidiArgv(browser, 'shot', page, png, $.plugin.root, 17000)
+    const result = await runTool($, argv, { timeoutMs: 20000 })
+    if (result.exitCode !== 0 || !(await exists($, png))) throw new Error(`the page couldn't be rendered by ${browser.kind === 'chromium' ? 'Chrome or Chromium' : browser.kind === 'zen' ? 'Zen' : 'Firefox'}`)
     return png
   } finally {
     // A fresh browser profile, never the person's login, cookies or extensions.
@@ -725,8 +727,8 @@ export function noticeOf(err: unknown, path: string, homeDir = ''): Notice {
   }
   if (/pages need Chrome or Chromium/i.test(raw)) return {
     kind: 'other', title: 'Pages need a browser',
-    text: `${name} is an HTML page, and no Chrome or Chromium was found to render it. Copy the prompt and paste it to Claude to install one, or install it yourself.`,
-    message: `${shown} is an HTML page, and no Chrome or Chromium was found to render it. Screenshot it with headless Playwright instead and show that with show_image.`,
+    text: `${name} is an HTML page, and no browser (Chrome, Chromium, Firefox or Zen) was found to render it. Copy the prompt and paste it to Claude to install one, or install it yourself.`,
+    message: `${shown} is an HTML page, and no browser (Chrome, Chromium, Firefox or Zen) was found to render it. Screenshot it with headless Playwright instead and show that with show_image.`,
     prompt: `Install Google Chrome or Chromium for me, then restart Claude Code. After that, show ${shown} to me again.`,
   }
   // A page Chrome couldn't render still reaches the person as a picture.
@@ -1853,7 +1855,7 @@ export const docPrintArgv = (chrome: string, html: string, pdf: string) => [
 // How a document's preparation failed, in words the person and Claude get.
 export const docErrorOf = (why: string, name: string) => {
   if (why === 'poppler') return { kind: 'other' as const, message: `documents need poppler's pdftoppm and pdfinfo, which aren't installed. Install them (for example \`sudo apt install poppler-utils\` or \`brew install poppler\`), restart Claude Code, then show ${name} again.` }
-  if (why === 'chrome') return { kind: 'other' as const, message: `markdown documents need Chrome or Chromium, and none was found. Install one, restart Claude Code, then show ${name} again.` }
+  if (why === 'chrome') return { kind: 'other' as const, message: `markdown documents need a browser (Chrome, Chromium, Firefox or Zen; Firefox and Zen also need Node.js), and none was found. Install one, restart Claude Code, then show ${name} again.` }
   if (why === 'pages') return { kind: 'other' as const, message: `${name} has more than ${DOC_MAX_PAGES} pages, more than the player shows. Show a shorter extract of it instead.` }
   if (why === 'mermaid') return { kind: 'other' as const, message: `${name} has a Mermaid diagram that could not be drawn, so the document was not shown. Fix the diagram's syntax and show it again.` }
   return { kind: 'other' as const, message: `${name} couldn't be read as a document: ${why}` }
@@ -1892,12 +1894,14 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
   const name = real.split('/').pop() || real
   if (!(await exists($, state.pdftoppm)) || !(await exists($, state.pdfinfo))) throw new Error(docErrorOf('poppler', name).message)
   const printed = isPrinted(real)
-  if (printed && !state.chrome) throw new Error(docErrorOf('chrome', name).message)
+  const browser = printed ? pickBrowser(choices.browser) : undefined
+  if (printed && !browser) throw new Error(docErrorOf('chrome', name).message)
 
   const id = ((await identityOf($, originOf ?? real).catch(() => undefined) ?? keyOf(originOf ?? real)).slice(0, 10))
   const theme: DocTheme = settings.dark_documents ? 'dark' : 'light'
   // A theme switch prints anew; a PDF file looks the same in either.
-  const dir = `${state.TMP}/d-${DOC_STYLE}-${printed ? `${theme}-` : ''}${id}`
+  // Each browser breaks lines a little differently: its pages are its own.
+  const dir = `${state.TMP}/d-${DOC_STYLE}-${browser ? `${theme}-${browser.kind}-` : ''}${id}`
   const html = `${dir}.html`
   const pdf = printed ? `${dir}.pdf` : real
   const first = `${dir}/f00001.png`
@@ -1923,7 +1927,10 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
       const partHtml = `${dir}.${attempt}.html`
       const partPdf = `${dir}.${attempt}.part.pdf`
       await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme))
-      const print = await runTool($, docPrintArgv(state.chrome, partHtml, partPdf), { timeoutMs: DOC_TIMEOUT_MS })
+      const argv = browser!.kind === 'chromium'
+        ? docPrintArgv(browser!.path, partHtml, partPdf)
+        : bidiArgv(browser!, 'print', partHtml, partPdf, $.plugin.root, DOC_TIMEOUT_MS - 3000)
+      const print = await runTool($, argv, { timeoutMs: DOC_TIMEOUT_MS })
       await runTool($, ['rm', '-rf', '--', `${partPdf}.profile`]).catch(() => undefined)
       if (print.exitCode !== 0) throw new Error(docErrorOf(`the browser could not print it (${print.stderr.trim().slice(0, 120)})`, name).message)
       if (domHasError(print.stdout) || !domIsReady(print.stdout)) throw new Error(docErrorOf('mermaid', name).message)
@@ -4274,10 +4281,17 @@ export async function Viewer(
         // in an image viewer: the same engine that rendered the preview, as
         // a standalone viewer with no tabs and no desktop file-handler say.
         // A headless shell has no window: the default browser opens it then.
-        const artifact = (rendered || (page && /\.html?$/i.test(source))) && state.chrome && !state.isMac && !/headless[_-]?shell$/i.test(state.chrome)
-        const argv = artifact
-          ? ['sh', '-c', OPEN_SH, 'sh', ...htmlOpenArgv(state.chrome, target!)]
-          : openArgv(target ?? source)
+        // Firefox or Zen, when chosen, opens it as a page of the person's own
+        // browser instead.
+        const isPageLike = !!(rendered || (page && /\.html?$/i.test(source)))
+        const browser = isPageLike ? pickBrowser(choices.browser) : undefined
+        const own = browser && browser.kind !== 'chromium' ? browserOpenArgv(browser, target!) : undefined
+        const artifact = browser?.kind === 'chromium' && !state.isMac && !/headless[_-]?shell$/i.test(browser.path)
+        const argv = own
+          ? (state.isMac ? own : ['sh', '-c', OPEN_SH, 'sh', ...own])
+          : artifact
+            ? ['sh', '-c', OPEN_SH, 'sh', ...htmlOpenArgv(browser!.path, target!)]
+            : openArgv(target ?? source)
         void runTool($, argv).then(r =>
           $.ui.toast(r.exitCode === 0 ? `Opened ${(target ?? source.split('/').pop()!).slice(0, 60)}` : openFailure(r, target ? 'web pages' : media.kind === 'video' ? 'videos' : media.kind === 'audio' ? 'audio files' : 'pictures', target ?? source)),
         )
@@ -4710,6 +4724,24 @@ export function pickBrowser(choice: BrowserChoice): Browser | undefined {
   }
   const kind = installedBrowsers()[0]
   return kind ? { kind, path: pathOf(kind) } : undefined
+}
+
+export const hasBrowser = () => installedBrowsers().length > 0
+
+// Firefox and Zen print and screenshot through the plugin's helper, which
+// keeps Chrome's contract (the file, and the rendered DOM on stdout). Its own
+// timeout is a little under the caller's, so it cleans up before being killed.
+export const bidiArgv = (b: Browser, mode: 'print' | 'shot', page: string, out: string, root: string, timeoutMs: number) => [
+  state.node, `${root}/assets/bidi.mjs`, mode, b.path, fileUrl(page), out, `${out}.profile`, String(timeoutMs),
+]
+
+// Open with Firefox or Zen: a normal window of the person's own browser, with
+// their profile, the way a default browser opens a page. On macOS through its
+// app bundle; a bare command there (Homebrew's) goes to the default app.
+export function browserOpenArgv(b: Browser, page: string): string[] | undefined {
+  if (!state.isMac) return [b.path, '--new-window', fileUrl(page)]
+  const app = /^(.*?\.app)\//.exec(b.path)?.[1]
+  return app ? ['open', '-a', app, page] : undefined
 }
 
 // ── updater.ts ────────────────────────────────────────────────────────────
@@ -5714,15 +5746,15 @@ export const register: Register = on => {
     })
     await $.tool.register({
       name: 'show_document',
-      description: `Shows a local document inline in the terminal, as pages the person can turn through. Accepts PDF, Markdown (.md or .markdown) and Mermaid (.mmd or .mermaid); Mermaid fenced blocks in Markdown become diagrams. Use it when the user asks to see or read a report, a PDF, a Markdown document or a diagram you wrote. The person sees the pages; you do not. Pass path and an optional title. There is no playback: Previous/Next turn pages. PDF needs poppler (pdftoppm, pdfinfo); Markdown and Mermaid also need Chrome or Chromium, with Mermaid shipped offline. ${SCRATCH_NOTE}`,
+      description: `Shows a local document inline in the terminal, as pages the person can turn through. Accepts PDF, Markdown (.md or .markdown) and Mermaid (.mmd or .mermaid); Mermaid fenced blocks in Markdown become diagrams. Use it when the user asks to see or read a report, a PDF, a Markdown document or a diagram you wrote. The person sees the pages; you do not. Pass path and an optional title. There is no playback: Previous/Next turn pages. PDF needs poppler (pdftoppm, pdfinfo); Markdown and Mermaid also need a browser (Chrome, Chromium, or Firefox or Zen with Node.js), with Mermaid shipped offline. ${SCRATCH_NOTE}`,
       inputSchema: IMAGE_INPUT,
       isDeferred: false,
     })
     // Only with a browser to render pages: without one, Claude screenshots
     // with Playwright and uses show_image.
-    if (state.chrome) await $.tool.register({
+    if (hasBrowser()) await $.tool.register({
       name: 'show_html',
-      description: 'Shows a local HTML file as a static preview inline in the terminal, using Chrome or Chromium. Accepts .html and .htm files. The preview is a fixed 1280 by 800 viewport, not an interactive page: scrolling, forms and sound work only after the person chooses Open page in their browser. Use it for HTML reports, page designs and small artifacts you have made. Pass path and an optional title; changes, summary and previous work as for show_image. No URL navigation. The file may execute scripts while Chrome renders it; use only pages you intend to render. The person sees the preview; you do not.',
+      description: 'Shows a local HTML file as a static preview inline in the terminal, using Chrome, Chromium, Firefox or Zen. Accepts .html and .htm files. The preview is a fixed 1280 by 800 viewport, not an interactive page: scrolling, forms and sound work only after the person chooses Open page in their browser. Use it for HTML reports, page designs and small artifacts you have made. Pass path and an optional title; changes, summary and previous work as for show_image. No URL navigation. The file may execute scripts while Chrome renders it; use only pages you intend to render. The person sees the preview; you do not.',
       inputSchema: IMAGE_INPUT,
       isDeferred: false,
     })
@@ -6157,7 +6189,7 @@ export const register: Register = on => {
 function hintNow() {
   // HTML pages are named only when a browser to render them was found.
   const audio = " When the user asks to hear something, or you've made audio, play it with show_audio (MP3 or WAV). When the user asks to see or read a report, PDF, Markdown document or Mermaid diagram, show it with show_document (PDF, MD or MMD); the person can turn its pages."
-  if (state.canImage && !state.chrome) return `This terminal shows pictures, videos, audio and documents inline. After visual work, screenshot or record it and show it with show_image or show_video before you say you're done, instead of telling the user to open a file or localhost. For a UI fix, show before and after.${audio}`
+  if (state.canImage && !hasBrowser()) return `This terminal shows pictures, videos, audio and documents inline. After visual work, screenshot or record it and show it with show_image or show_video before you say you're done, instead of telling the user to open a file or localhost. For a UI fix, show before and after.${audio}`
   if (state.canImage) return `This terminal shows pictures, videos, HTML pages, audio and documents inline. After visual work, show it instead of telling the user to open a file or localhost: an image or screenshot with show_image, a recording with show_video, an HTML file with show_html, each before you say you're done. For a UI fix, show before and after.${audio}`
   const why = cantDraw(state.drawCause, 'it', 'picture', state.sessionId).claude.replace(/, so the person saw a notice instead of it\./, '.')
   return `show-your-work: pictures, videos, HTML pages, audio and documents can't draw in this session (${why}) Anything shown with show_image, show_video, show_html, show_audio or show_document was not seen: the person saw a notice instead. Don't say they saw it.`
