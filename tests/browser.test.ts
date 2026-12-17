@@ -64,9 +64,12 @@ test('Firefox and Zen print and screenshot through the plugin\'s BiDi helper, wi
   expect(bidiArgv(zen, 'shot', '/tmp/p.html', '/tmp/p.png', '/plugin', 18000)[2]).toBe('shot')
 })
 
-test('Open with Firefox or Zen is a normal window of the person\'s own browser', () => {
+test('Open with Firefox or Zen uses the person\'s own browser, Zen through its own link routing', () => {
   state.isMac = false
   expect(browserOpenArgv({ kind: 'firefox', path: '/usr/bin/firefox' }, '/tmp/a b.html')).toStrictEqual(['/usr/bin/firefox', '--new-window', 'file:///tmp/a%20b.html'])
+  // Zen gets the page as a link from another app, so its own routing applies:
+  // Little Zen when "Links from other apps open in Little Zen" is on.
+  expect(browserOpenArgv({ kind: 'zen', path: '/usr/bin/zen-browser' }, '/tmp/a b.html')).toStrictEqual(['/usr/bin/zen-browser', 'file:///tmp/a%20b.html'])
   state.isMac = true
   expect(browserOpenArgv({ kind: 'zen', path: '/Applications/Zen.app/Contents/MacOS/zen' }, '/tmp/x.html')).toStrictEqual(['open', '-a', '/Applications/Zen.app', '/tmp/x.html'])
   expect(browserOpenArgv({ kind: 'firefox', path: '/opt/homebrew/bin/firefox' }, '/tmp/x.html')).toBe(undefined)

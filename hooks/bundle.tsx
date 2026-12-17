@@ -4751,11 +4751,15 @@ export const bidiArgv = (b: Browser, mode: 'print' | 'shot', page: string, out: 
   state.node, `${root}/assets/bidi.mjs`, mode, b.path, fileUrl(page), out, `${out}.profile`, String(timeoutMs),
 ]
 
-// Open with Firefox or Zen: a normal window of the person's own browser, with
-// their profile, the way a default browser opens a page. On macOS through its
-// app bundle; a bare command there (Homebrew's) goes to the default app.
+// Open with Firefox or Zen: the person's own browser, with their profile, the
+// way a default browser opens a page. Firefox gets a new window. Zen gets the
+// page as a link from another app, so its own routing decides: Little Zen when
+// "Links from other apps open in Little Zen" is on (Settings → Links),
+// otherwise a tab in the space last used; --new-window would skip that routing.
+// On macOS through the app bundle, which Zen also takes as a link from another
+// app; a bare command there (Homebrew's) goes to the default app.
 export function browserOpenArgv(b: Browser, page: string): string[] | undefined {
-  if (!state.isMac) return [b.path, '--new-window', fileUrl(page)]
+  if (!state.isMac) return b.kind === 'zen' ? [b.path, fileUrl(page)] : [b.path, '--new-window', fileUrl(page)]
   const app = /^(.*?\.app)\//.exec(b.path)?.[1]
   return app ? ['open', '-a', app, page] : undefined
 }
