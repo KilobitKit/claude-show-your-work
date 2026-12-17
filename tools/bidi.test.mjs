@@ -73,7 +73,7 @@ function fixture(dir, readyAfterMs) {
   return pathToFileURL(page).href
 }
 
-for (const name of ['firefox', 'zen-browser']) {
+for (const name of ['firefox', 'zen-browser', 'zen-browser-twilight']) {
   const browser = which(name)
   const skip = browser ? false : `${name} is not installed`
 
