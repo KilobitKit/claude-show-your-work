@@ -15,6 +15,7 @@
 
 - `/show-your-work` opens the settings pane: update channel, usage data and picture size (`SETTINGS` in `state.ts`). Choices are plain ● / ○ rows, never On/Off.
 - Saved in the plugin store under `settings`.
+- Rows with more than two options (`CHOICES`: Browser, Document theme) are saved as strings beside the switches. Document theme was a Dark/Light switch, `dark_documents`, before Terminal; `loadSettings` reads a saved `false` as Light when no `theme` is saved.
 - **`ensureSettings` reads the saved settings once per plugin load,** from the `ToolResult` and `/img` render paths as well as session start. `/reload-plugins` resets module state and may not re-run `session.start`, so before this a reload drew every picture as Standard until the next restart.
 - Changing a setting records it on the anonymous PostHog profile (`update_channel`, `picture_size`); a picture size change also redraws players on screen.
 - `/show-your-work tour` starts the tour. There is no other settings command (0.5.16's `/show-your-work-settings` was dropped in 0.6.0).

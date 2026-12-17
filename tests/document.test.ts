@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { choices, settings, state } from '../hooks/state'
+import { choices, state } from '../hooks/state'
 
 import { docErrorOf, docPage, docPageCount, docPrintArgv, documentHtml, domIsReady, domHasError, isDocument, markdownBody, pdfInfoArgv, pdfPageArgv, prepareDocument } from '../hooks/document'
 import { toolLine } from '../hooks/player'
@@ -143,12 +143,13 @@ const ONE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAC0lEQVR4nGNgAAI
 function docMachine(o: { pages?: number; dom?: string; md?: string; failPrint?: boolean } = {}) {
   const made = new Set<string>(['/usr/bin/pdftoppm', '/usr/bin/pdfinfo', '/usr/bin/google-chrome'])
   const runs: string[][] = []
+  const html: string[] = []
   const fake = {
     plugin: { root: '/plugin' },
     fs: {
       stat: (path: string) => (made.has(path) || /\.(pdf|md|mmd)$/.test(path) ? Promise.resolve({ size: 100, mtimeMs: 0 }) : Promise.reject(new Error(`ENOENT: ${path}`))),
       read: (path: string, opts?: { as?: string }) => (opts?.as === 'bytes' || /\.png$/.test(path) ? Promise.resolve({ base64: ONE_PNG }) : Promise.resolve(o.md ?? '# Hello\n\nBody')),
-      write: (path: string) => { made.add(path); return Promise.resolve() },
+      write: (path: string, body?: unknown) => { made.add(path); if (/\.html$/.test(path)) html.push(String(body)); return Promise.resolve() },
     },
     process: { run: (argv: string[]) => {
       runs.push(argv)
@@ -162,7 +163,7 @@ function docMachine(o: { pages?: number; dom?: string; md?: string; failPrint?: 
         return Promise.resolve({ exitCode: 0, stdout: o.dom ?? '<html data-syw-document="ready"><body>printed</body></html>', stderr: '' })
       }
       if (argv.includes('--dump-dom')) return Promise.resolve({ exitCode: 0, stdout: o.dom ?? '<html data-syw-document="ready"></html>', stderr: '' })
-      if (argv[0] === '/usr/bin/pdftoppm') { made.add(`${argv.at(-1)}.png`); return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' }) }
+      if (argv[0] === '/usr/bin/pdftoppm' || argv[0] === '/usr/bin/pdftocairo') { made.add(`${argv.at(-1)}.png`); return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' }) }
       if (argv[0] === 'mv') { made.add(argv.at(-1)!); return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' }) }
       return Promise.resolve({ exitCode: 0, stdout: '', stderr: '' })
     } },
@@ -172,7 +173,7 @@ function docMachine(o: { pages?: number; dom?: string; md?: string; failPrint?: 
   state.pdftoppm = '/usr/bin/pdftoppm'
   state.pdfinfo = '/usr/bin/pdfinfo'
   state.chrome = '/usr/bin/google-chrome'
-  return { runs, made, fake }
+  return { runs, made, fake, html }
 }
 
 test('a pdf becomes page one, with every page reachable', async () => {
@@ -258,16 +259,16 @@ test('a light document page keeps the white page and the neutral mermaid theme',
 
 test('the theme is part of a printed document\'s cache name, not a pdf\'s', async () => {
   const m = docMachine()
-  settings.dark_documents = false
+  choices.theme = 'light'
   try {
     const light = await prepareDocument(m.fake as any, '/tmp/notes/readme.md', 'Readme')
     expect(light.pages!.dir).toContain('-light-')
-    settings.dark_documents = true
+    choices.theme = 'dark'
     const dark = await prepareDocument(m.fake as any, '/tmp/notes/readme.md', 'Readme')
     expect(dark.pages!.dir).toContain('-dark-')
     const pdf = await prepareDocument(m.fake as any, '/tmp/report.pdf', 'Report')
     expect(pdf.pages!.dir).not.toMatch(/-(dark|light)-/)
-  } finally { settings.dark_documents = true }
+  } finally { choices.theme = 'dark' }
 })
 
 test('with Zen chosen, markdown prints through the BiDi helper and is cached apart from Chromium\'s', async () => {
@@ -296,4 +297,59 @@ test('with no browser at all, markdown names every browser it can use', async ()
   const m = docMachine()
   state.chrome = ''
   await expect(prepareDocument(m.fake as any, '/tmp/none.md', 'None')).rejects.toThrow(/Chrome, Chromium, Firefox or Zen/)
+})
+
+test('a Terminal page has no background, light ink, an outline and dark diagrams', () => {
+  const html = documentHtml('# T', 'T', '/b', '/m/mermaid.min.js', false, 'terminal')
+  expect(html).toContain('--paper:transparent')
+  expect(html).toContain('--ink:#e6e8ec')
+  expect(html).toContain("theme:'dark'")
+  // A dark colour scheme paints the canvas, in print and in Zen's window.
+  expect(html).not.toContain('color-scheme')
+  // Every printed page gets its own outline: a fixed box repeats per page.
+  expect(html).toContain('@media print{body::before{')
+  expect(html).toContain('@media screen{body{border:')
+})
+
+test('a Terminal page opened in Chromium is dark on screen only: its window cannot show through', () => {
+  const html = documentHtml('# T', 'T', '/b', '/m/mermaid.min.js', false, 'terminal', true)
+  expect(html).toContain('@media screen{:root{color-scheme:dark;--paper:#16181d}}')
+  expect(html).not.toContain('@media print{:root{color-scheme')
+})
+
+test('a transparent page raster comes from pdftocairo with its background left clear', () => {
+  const argv = pdfPageArgv('/usr/bin/pdftoppm', '/tmp/r.pdf', '/tmp/d-x', 2, 1100, true)
+  expect(argv[0]).toBe('/usr/bin/pdftocairo')
+  expect(argv).toContain('-transp')
+  expect(argv).toContain('-singlefile')
+  expect(argv.slice(argv.indexOf('-scale-to-x'), argv.indexOf('-scale-to-x') + 2)).toStrictEqual(['-scale-to-x', '1100'])
+  expect(argv.at(-1)).toBe('/tmp/d-x/p00002')
+  expect(pdfPageArgv('C:/p/bin/pdftoppm.exe', '/r.pdf', '/d', 1, 900, true)[0]).toBe('C:/p/bin/pdftocairo.exe')
+  expect(pdfPageArgv('/usr/bin/pdftoppm', '/tmp/r.pdf', '/tmp/d-x', 2, 1100)).not.toContain('-transp')
+})
+
+test('with Terminal chosen, every page of a markdown file is rasterized clear, and Chromium\'s open page is dark on screen', async () => {
+  const m = docMachine()
+  choices.theme = 'terminal'
+  try {
+    const shown = await prepareDocument(m.fake as any, '/tmp/notes/clear.md', 'Clear')
+    expect(shown.pages!.dir).toContain('-terminal-chromium-')
+    expect(m.runs.find(a => a[0] === '/usr/bin/pdftocairo')).toContain('-transp')
+    await docPage(m.fake as any, shown, 1)
+    expect(m.runs.filter(a => a[0] === '/usr/bin/pdftocairo').length).toBe(2)
+    expect(m.runs.some(a => a[0] === '/usr/bin/pdftoppm')).toBe(false)
+    expect(m.html.at(-1)).toContain('@media screen{:root{color-scheme:dark')
+  } finally { choices.theme = 'dark' }
+})
+
+test('with Terminal and Zen, the open page stays clear on screen too', async () => {
+  const m = docMachine()
+  Object.assign(state, { zen: '/usr/bin/zen-browser', node: '/usr/bin/node' })
+  choices.browser = 'zen'
+  choices.theme = 'terminal'
+  try {
+    await prepareDocument(m.fake as any, '/tmp/notes/zclear.md', 'Clear')
+    expect(m.html.at(-1)).toContain('--paper:transparent')
+    expect(m.html.at(-1)).not.toContain('color-scheme')
+  } finally { choices.browser = 'auto'; choices.theme = 'dark'; Object.assign(state, { zen: '', node: '' }) }
 })

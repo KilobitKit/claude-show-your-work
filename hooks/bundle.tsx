@@ -1796,10 +1796,21 @@ const scriptJson = (xs: string[]) =>
 const THEMES = {
   dark: ':root{color-scheme:dark;--paper:#16181d;--ink:#e6e8ec;--dim:#9aa3b2;--line:#2c3038;--wash:#1f2228;--link:#8ab4f8}',
   light: ':root{--paper:#fff;--ink:#14161a;--dim:#5d6573;--line:#e4e7eb;--wash:#f4f5f7;--link:#0b57d0}',
+  // No background at all, and no dark colour scheme: either one paints the
+  // canvas (Chrome prints a dark scheme's canvas; Zen's see-through window
+  // shows nothing behind a painted page). Pages rasterize with pdftocairo
+  // -transp, so the terminal's own background shows behind the ink.
+  terminal: ':root{--paper:transparent;--ink:#e6e8ec;--dim:#9aa3b2;--line:#3a3f4a;--wash:#ffffff14;--link:#8ab4f8}',
 }
+// Terminal's edge: a fixed box repeats on every printed page, so each page
+// gets a whole outline; on screen the page is one outlined card.
+const OUTLINE = `@media print{body::before{content:'';position:fixed;inset:8mm;border:1.5px solid var(--line);border-radius:14px;pointer-events:none}}
+@media screen{body{border:1.5px solid var(--line);border-radius:14px;margin:40px auto}}`
+// Chromium's window can't show through: on screen only, its page is dark.
+const OPAQUE_SCREEN = '@media screen{:root{color-scheme:dark;--paper:#16181d}}'
 export type DocTheme = keyof typeof THEMES
 
-export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false, theme: DocTheme = 'dark'): string {
+export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false, theme: DocTheme = 'dark', opaqueScreen = false): string {
   const parsed = bare ? { body: '<div class="mmd wide" data-i="0"></div>', diagrams: [text] } : parseMarkdown(text)
   const body = parsed.body
   const graphs = scriptJson(parsed.diagrams)
@@ -1813,6 +1824,7 @@ ${THEMES[theme]}
 html{background:var(--paper);-webkit-text-size-adjust:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:16px/1.7 Nunito,-apple-system,'Segoe UI',Helvetica,sans-serif;margin:0 auto;padding:56px 72px 64px;max-width:860px;box-sizing:border-box;color:var(--ink);-webkit-font-smoothing:antialiased;${bare ? 'text-align:center' : ''}}
 @media print{body{padding:22mm 24mm;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:none;margin:0}}
+${theme === 'terminal' ? `${OUTLINE}\n${opaqueScreen ? OPAQUE_SCREEN : ''}` : ''}
 h1,h2,h3,h4{font-weight:800;line-height:1.18;letter-spacing:-.015em;margin:2em 0 .55em;break-after:avoid}
 h1{font-size:3em;line-height:1.05;letter-spacing:-.03em;margin:0 0 .45em}
 h1+p{font-size:1.2em;line-height:1.55;color:var(--dim);margin-bottom:1.6em}
@@ -1832,7 +1844,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
 .mmd{margin:1.4em 0}.mmd.wide{margin:0}.mmd svg{max-width:100%}</style>
 ${body}
 <script src="${fileUrl(mermaidPath)}"></script>
-<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'${theme === 'dark' ? 'dark' : 'neutral'}'});
+<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'${theme === 'light' ? 'neutral' : 'dark'}'});
 const G=${graphs};const all=[...document.querySelectorAll('.mmd')];
 (async()=>{for(const el of all){try{el.innerHTML=(await mermaid.render('m'+el.dataset.i,G[+el.dataset.i])).svg}catch(e){el.innerHTML='<pre class="mmd-error"></pre>';el.dataset.error=String(e)}el.removeAttribute('data-i')}
 const ok=!document.querySelector('.mmd-error');document.documentElement.setAttribute('data-syw-document',ok?'ready':'error');document.title='R'+all.length+(ok?'':'E')})()</script>`
@@ -1842,8 +1854,10 @@ const ok=!document.querySelector('.mmd-error');document.documentElement.setAttri
 // ── The commands that make the pages ──────────────────────────────────────
 
 export const pdfInfoArgv = (pdfinfo: string, pdf: string) => [pdfinfo, pdf]
-export const pdfPageArgv = (pdftoppm: string, pdf: string, dir: string, page: number, width = PAGE_WIDTH) => [
-  pdftoppm, '-png', '-scale-to-x', String(width), '-scale-to-y', '-1',
+// A transparent page (the Terminal theme) goes through pdftocairo, poppler's
+// other rasterizer, beside pdftoppm: only it leaves the background clear.
+export const pdfPageArgv = (pdftoppm: string, pdf: string, dir: string, page: number, width = PAGE_WIDTH, transparent = false) => [
+  ...(transparent ? [pdftoppm.replace(/pdftoppm(\.exe)?$/i, 'pdftocairo$1'), '-transp'] : [pdftoppm]), '-png', '-scale-to-x', String(width), '-scale-to-y', '-1',
   '-f', String(page), '-l', String(page), '-singlefile', pdf,
   `${dir}/p${String(page).padStart(5, '0')}`,
 ]
@@ -1902,7 +1916,7 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
   if (printed && !browser) throw new Error(docErrorOf('chrome', name).message)
 
   const id = ((await identityOf($, originOf ?? real).catch(() => undefined) ?? keyOf(originOf ?? real)).slice(0, 10))
-  const theme: DocTheme = settings.dark_documents ? 'dark' : 'light'
+  const theme: DocTheme = choices.theme
   // A theme switch prints anew; a PDF file looks the same in either.
   // Each browser breaks lines a little differently: its pages are its own.
   const dir = `${state.TMP}/d-${DOC_STYLE}-${browser ? `${theme}-${browser.kind}-` : ''}${id}`
@@ -1930,7 +1944,7 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
       const base = real.slice(0, real.lastIndexOf('/'))
       const partHtml = `${dir}.${attempt}.html`
       const partPdf = `${dir}.${attempt}.part.pdf`
-      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme))
+      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme, browser!.kind === 'chromium'))
       const argv = browser!.kind === 'chromium'
         ? docPrintArgv(browser!.path, partHtml, partPdf)
         : bidiArgv(browser!, 'print', partHtml, partPdf, $.plugin.root, DOC_TIMEOUT_MS - 3000)
@@ -1987,7 +2001,8 @@ async function rasterPage($: EngineInterface, pdf: string, dir: string, page: nu
   await runTool($, ['mkdir', '-p', dir]).catch(() => undefined)
   const final = `${dir}/f${String(page).padStart(5, '0')}.png`
   const part = `${dir}/p${String(page).padStart(5, '0')}`
-  const made = await runTool($, pdfPageArgv(state.pdftoppm, pdf, dir, page), { timeoutMs: POPPLER_TIMEOUT_MS })
+  // The theme is in the folder's name (prepareDocument), so later pages match the first.
+  const made = await runTool($, pdfPageArgv(state.pdftoppm, pdf, dir, page, PAGE_WIDTH, /\/d-v\d+-terminal-/.test(dir)), { timeoutMs: POPPLER_TIMEOUT_MS })
   if (made.exitCode !== 0) return null
   if ((await runTool($, ['mv', '-f', `${part}.png`, final])).exitCode !== 0) return null
   return (await isGone($, final)) ? null : final
@@ -4560,18 +4575,23 @@ export const SETTINGS = [
   { field: 'stable_updates', title: 'Updates', options: ['Stable releases', 'Latest'], text: 'Automatically install plugin updates from GitHub' },
   { field: 'usage_stats', title: 'Usage data', options: ['Share anonymously', "Don't share"], text: 'Helps fix bugs and improve the product experience. No sensitive data is ever shared' },
   { field: 'standard_size', title: 'Picture size', options: ['Standard', 'Large'], text: 'Large shows pictures and videos one and a half times bigger' },
-  { field: 'dark_documents', title: 'Document theme', options: ['Dark', 'Light'], text: 'Markdown and Mermaid pages on a dark or a white page' },
 ] as const
 export type Field = (typeof SETTINGS)[number]['field']
 // Rows with more than two options, kept in the same store object as strings.
 // Only the installed browsers are offered (onboarding.tsx, browserOptions).
 export const CHOICES = [
   { field: 'browser', title: 'Browser', options: [['auto', 'Auto'], ['chromium', 'Chromium'], ['firefox', 'Firefox'], ['zen', 'Zen']] },
+  // Terminal: no page background, so the terminal's (or a see-through
+  // browser's) own shows behind light ink. Before 1.3 this was a Dark/Light
+  // switch, dark_documents, which loadSettings carries over.
+  { field: 'theme', title: 'Document theme', options: [['dark', 'Dark'], ['light', 'Light'], ['terminal', 'Terminal']] },
 ] as const
 export type ChoiceField = (typeof CHOICES)[number]['field']
-export const choices: { browser: BrowserChoice } = { browser: 'auto' }
+export type ThemeChoice = 'dark' | 'light' | 'terminal'
+export type ChoiceValue = BrowserChoice | ThemeChoice
+export const choices: { browser: BrowserChoice; theme: ThemeChoice } = { browser: 'auto', theme: 'dark' }
 // Each switch is true on its first option, the default.
-export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true, dark_documents: true }
+export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true }
 
 // A path as a file URL, percent-encoded a segment at a time so nothing in the
 // name can close an attribute. A Windows drive path C:/x needs file:///C:/x.
@@ -4980,7 +5000,15 @@ export async function loadSettings($: EngineInterface) {
   // A value this version doesn't offer (a newer one's, or none) is Auto.
   const browser = (saved as Record<string, unknown>).browser
   choices.browser = CHOICES[0].options.some(([value]) => value === browser) ? browser as BrowserChoice : 'auto'
+  // The theme was a Dark/Light switch before Terminal: its Light carries over.
+  const theme = (saved as Record<string, unknown>).theme
+  choices.theme = CHOICES[1].options.some(([value]) => value === theme)
+    ? theme as ThemeChoice
+    : (saved as Record<string, unknown>).dark_documents === false ? 'light' : 'dark'
 }
+
+// The Document theme row: every theme, whatever is installed.
+export const themeOptions = (): ThemeChoice[] => CHOICES[1].options.map(([value]) => value)
 
 // The Browser row: Auto, then each installed browser in Auto's order.
 export const browserOptions = (): BrowserChoice[] => ['auto', ...installedBrowsers()]
@@ -4992,15 +5020,15 @@ export function browserNote() {
 
 // Saving and counting, apart from the redraw so it can be tested: the test
 // harness has no atoms.
-export async function recordChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+export async function recordChoice($: EngineInterface, field: ChoiceField, value: ChoiceValue) {
   await loadSettings($)
-  choices[field] = value
+  ;(choices as Record<ChoiceField, ChoiceValue>)[field] = value
   act(`setting_${field}_${value}`)
   await $.store.set('settings', { ...settings, ...choices })
   track('settings_changed', { $set: { [field]: value } })
 }
 
-async function switchChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+async function switchChoice($: EngineInterface, field: ChoiceField, value: ChoiceValue) {
   await recordChoice($, field, value)
   await update($, welcome, n => n + 1)
 }
@@ -5246,8 +5274,8 @@ function ChoiceRows(ui: Ui, $: EngineInterface, first: number) {
   const { Box, Text, Button } = ui
   const note = browserNote()
   return CHOICES.map(c => {
-    const offered = browserOptions()
-    const options = c.options.filter(([value]) => offered.includes(value))
+    const offered: readonly string[] = c.field === 'browser' ? browserOptions() : themeOptions()
+    const options = (c.options as readonly (readonly [ChoiceValue, string])[]).filter(([value]) => offered.includes(value))
     return (
       <Box key={`row-${c.field}`} flexDirection="row">
         <Box width={24} flexShrink={0}><Text dimColor>{c.title}</Text></Box>
@@ -5266,7 +5294,7 @@ function ChoiceRows(ui: Ui, $: EngineInterface, first: number) {
             </Box>
           )
         })}
-        {note ? <Text dimColor>{note}</Text> : null}
+        {note && c.field === 'browser' ? <Text dimColor>{note}</Text> : null}
       </Box>
     )
   })

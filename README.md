@@ -22,7 +22,7 @@ Run these two commands in Claude Code:
 /plugin install show-your-work@iamumeransari
 ```
 
-It supports Ghostty and kitty, on macOS and Linux, with Claude Code 2.1.286 or later. Videos and audio also need ffmpeg: install it with your package manager (`brew install ffmpeg` on macOS), or ask Claude to install it. HTML pages and Markdown need a browser: Chrome, Chromium, Playwright's browser, or Firefox or Zen with Node.js 22 or later (pick one under Browser in `/show-your-work`). PDFs need poppler (`brew install poppler`). Markdown and Mermaid pages print dark by default; switch with Document theme.
+It supports Ghostty and kitty, on macOS and Linux, with Claude Code 2.1.286 or later. Videos and audio also need ffmpeg: install it with your package manager (`brew install ffmpeg` on macOS), or ask Claude to install it. HTML pages and Markdown need a browser: Chrome, Chromium, Playwright's browser, or Firefox or Zen with Node.js 22 or later (pick one under Browser in `/show-your-work`). PDFs need poppler (`brew install poppler`). Markdown and Mermaid pages print dark by default; switch with Document theme: Dark, Light, or Terminal, which leaves the page without a background so your terminal's own shows through (and a see-through browser's, when opened in Zen or Firefox).
 
 When the install finishes, a short onboarding shows you around. Run `/show-your-work` at any time to change your settings.
 

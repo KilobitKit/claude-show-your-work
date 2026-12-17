@@ -145,3 +145,13 @@ The first draw is probed (`probe`): a blit 250 ms later reports whether the `Ima
 Firefox has no `--print-to-pdf` or `--dump-dom`, so Firefox-family browsers go through `assets/bidi.mjs`, a Node helper (Node 22+, for the global `WebSocket`). It starts the browser with `--headless --no-remote --profile <tmp> --remote-debugging-port 0`, reads `WebDriver BiDi listening on ws://…` from stderr, and drives `browsingContext.navigate`, `script.evaluate`, `browsingContext.print` and `captureScreenshot`. It keeps Chrome's contract: the file is written and the rendered DOM goes to stdout, so `domIsReady` works unchanged. It kills the browser's whole process group (it is spawned detached) and removes the profile whatever happens.
 
 Measured December 2026 on Linux, Firefox 162, Zen 1.26b and Zen Twilight 1.28t (`zen-browser-twilight`; both keep the remote agent on): a run takes about 2 s for a print and 2.5 s for a screenshot, against well under a second for Chromium. Printing with `margin: 0` and `shrinkToFit: false` honours the page's own `@page` margins, so pages look the same as Chromium's, but line breaking differs slightly: a document that is 10 Letter pages in Chromium can be 9 in Firefox. Tests: `node --test tools/bidi.test.mjs`, which skips a browser that isn't installed.
+
+## The Terminal document theme
+
+Terminal prints Markdown and Mermaid with no page background and light ink, so the terminal's own background shows through. Three things keep it clear:
+
+- **No `color-scheme:dark` on the page.** It makes Chrome paint a dark canvas into the PDF, and stops a see-through Zen window from showing through. Dark ink on a clear page needs nothing else.
+- **`pdftocairo -transp`, not `pdftoppm`.** pdftoppm always paints white behind the page. pdftocairo ships with poppler beside it; `pdfPageArgv` swaps the name in the same folder. The theme is in the document's cache folder name (`d-v4-terminal-…`), which is how later pages know to rasterize clear.
+- **Alpha survives the rest.** The plugin's ffmpeg resizes keep RGBA, and Claude Code sends pictures as kitty `f=100` (the PNG as it is), so the terminal blends it over its own background.
+
+Each printed page gets a whole outline from a `position:fixed` box, which Chromium and Firefox both repeat on every printed page. Opened in a browser, the page is one outlined card with no background: in Zen or Firefox with `browser.tabs.allow_transparent_browser` (and Zen's window transparency) the desktop shows behind it. Chromium's app window can't be see-through, so its copy gets `color-scheme:dark` and a dark page, on screen only.

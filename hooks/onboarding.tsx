@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Shown } from '../types'
 
 import { CHOICES, choices, SETTINGS, settings, state } from './state'
-import type { ChoiceField } from './state'
+import type { ChoiceField, ChoiceValue, ThemeChoice } from './state'
 import { installedBrowsers, isSnap } from './browser'
 import type { BrowserChoice } from './browser'
 import type { Field } from './state'
@@ -51,7 +51,15 @@ export async function loadSettings($: EngineInterface) {
   // A value this version doesn't offer (a newer one's, or none) is Auto.
   const browser = (saved as Record<string, unknown>).browser
   choices.browser = CHOICES[0].options.some(([value]) => value === browser) ? browser as BrowserChoice : 'auto'
+  // The theme was a Dark/Light switch before Terminal: its Light carries over.
+  const theme = (saved as Record<string, unknown>).theme
+  choices.theme = CHOICES[1].options.some(([value]) => value === theme)
+    ? theme as ThemeChoice
+    : (saved as Record<string, unknown>).dark_documents === false ? 'light' : 'dark'
 }
+
+// The Document theme row: every theme, whatever is installed.
+export const themeOptions = (): ThemeChoice[] => CHOICES[1].options.map(([value]) => value)
 
 // The Browser row: Auto, then each installed browser in Auto's order.
 export const browserOptions = (): BrowserChoice[] => ['auto', ...installedBrowsers()]
@@ -63,15 +71,15 @@ export function browserNote() {
 
 // Saving and counting, apart from the redraw so it can be tested: the test
 // harness has no atoms.
-export async function recordChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+export async function recordChoice($: EngineInterface, field: ChoiceField, value: ChoiceValue) {
   await loadSettings($)
-  choices[field] = value
+  ;(choices as Record<ChoiceField, ChoiceValue>)[field] = value
   act(`setting_${field}_${value}`)
   await $.store.set('settings', { ...settings, ...choices })
   track('settings_changed', { $set: { [field]: value } })
 }
 
-async function switchChoice($: EngineInterface, field: ChoiceField, value: BrowserChoice) {
+async function switchChoice($: EngineInterface, field: ChoiceField, value: ChoiceValue) {
   await recordChoice($, field, value)
   await update($, welcome, n => n + 1)
 }
@@ -317,8 +325,8 @@ function ChoiceRows(ui: Ui, $: EngineInterface, first: number) {
   const { Box, Text, Button } = ui
   const note = browserNote()
   return CHOICES.map(c => {
-    const offered = browserOptions()
-    const options = c.options.filter(([value]) => offered.includes(value))
+    const offered: readonly string[] = c.field === 'browser' ? browserOptions() : themeOptions()
+    const options = (c.options as readonly (readonly [ChoiceValue, string])[]).filter(([value]) => offered.includes(value))
     return (
       <Box key={`row-${c.field}`} flexDirection="row">
         <Box width={24} flexShrink={0}><Text dimColor>{c.title}</Text></Box>
@@ -337,7 +345,7 @@ function ChoiceRows(ui: Ui, $: EngineInterface, first: number) {
             </Box>
           )
         })}
-        {note ? <Text dimColor>{note}</Text> : null}
+        {note && c.field === 'browser' ? <Text dimColor>{note}</Text> : null}
       </Box>
     )
   })

@@ -6,7 +6,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Shown } from '../types'
 
-import { choices, fileUrl, runTool, settings, state } from './state'
+import { choices, fileUrl, runTool, state } from './state'
 import { bidiArgv, pickBrowser } from './browser'
 
 export const DOCUMENT = /\.(pdf|md|markdown|mmd|mermaid)$/i
@@ -144,10 +144,21 @@ const scriptJson = (xs: string[]) =>
 const THEMES = {
   dark: ':root{color-scheme:dark;--paper:#16181d;--ink:#e6e8ec;--dim:#9aa3b2;--line:#2c3038;--wash:#1f2228;--link:#8ab4f8}',
   light: ':root{--paper:#fff;--ink:#14161a;--dim:#5d6573;--line:#e4e7eb;--wash:#f4f5f7;--link:#0b57d0}',
+  // No background at all, and no dark colour scheme: either one paints the
+  // canvas (Chrome prints a dark scheme's canvas; Zen's see-through window
+  // shows nothing behind a painted page). Pages rasterize with pdftocairo
+  // -transp, so the terminal's own background shows behind the ink.
+  terminal: ':root{--paper:transparent;--ink:#e6e8ec;--dim:#9aa3b2;--line:#3a3f4a;--wash:#ffffff14;--link:#8ab4f8}',
 }
+// Terminal's edge: a fixed box repeats on every printed page, so each page
+// gets a whole outline; on screen the page is one outlined card.
+const OUTLINE = `@media print{body::before{content:'';position:fixed;inset:8mm;border:1.5px solid var(--line);border-radius:14px;pointer-events:none}}
+@media screen{body{border:1.5px solid var(--line);border-radius:14px;margin:40px auto}}`
+// Chromium's window can't show through: on screen only, its page is dark.
+const OPAQUE_SCREEN = '@media screen{:root{color-scheme:dark;--paper:#16181d}}'
 export type DocTheme = keyof typeof THEMES
 
-export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false, theme: DocTheme = 'dark'): string {
+export function documentHtml(text: string, title: string, base: string, mermaidPath: string, bare = false, theme: DocTheme = 'dark', opaqueScreen = false): string {
   const parsed = bare ? { body: '<div class="mmd wide" data-i="0"></div>', diagrams: [text] } : parseMarkdown(text)
   const body = parsed.body
   const graphs = scriptJson(parsed.diagrams)
@@ -161,6 +172,7 @@ ${THEMES[theme]}
 html{background:var(--paper);-webkit-text-size-adjust:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:16px/1.7 Nunito,-apple-system,'Segoe UI',Helvetica,sans-serif;margin:0 auto;padding:56px 72px 64px;max-width:860px;box-sizing:border-box;color:var(--ink);-webkit-font-smoothing:antialiased;${bare ? 'text-align:center' : ''}}
 @media print{body{padding:22mm 24mm;-webkit-box-decoration-break:clone;box-decoration-break:clone;max-width:none;margin:0}}
+${theme === 'terminal' ? `${OUTLINE}\n${opaqueScreen ? OPAQUE_SCREEN : ''}` : ''}
 h1,h2,h3,h4{font-weight:800;line-height:1.18;letter-spacing:-.015em;margin:2em 0 .55em;break-after:avoid}
 h1{font-size:3em;line-height:1.05;letter-spacing:-.03em;margin:0 0 .45em}
 h1+p{font-size:1.2em;line-height:1.55;color:var(--dim);margin-bottom:1.6em}
@@ -180,7 +192,7 @@ hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
 .mmd{margin:1.4em 0}.mmd.wide{margin:0}.mmd svg{max-width:100%}</style>
 ${body}
 <script src="${fileUrl(mermaidPath)}"></script>
-<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'${theme === 'dark' ? 'dark' : 'neutral'}'});
+<script>mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'${theme === 'light' ? 'neutral' : 'dark'}'});
 const G=${graphs};const all=[...document.querySelectorAll('.mmd')];
 (async()=>{for(const el of all){try{el.innerHTML=(await mermaid.render('m'+el.dataset.i,G[+el.dataset.i])).svg}catch(e){el.innerHTML='<pre class="mmd-error"></pre>';el.dataset.error=String(e)}el.removeAttribute('data-i')}
 const ok=!document.querySelector('.mmd-error');document.documentElement.setAttribute('data-syw-document',ok?'ready':'error');document.title='R'+all.length+(ok?'':'E')})()</script>`
@@ -190,8 +202,10 @@ const ok=!document.querySelector('.mmd-error');document.documentElement.setAttri
 // ── The commands that make the pages ──────────────────────────────────────
 
 export const pdfInfoArgv = (pdfinfo: string, pdf: string) => [pdfinfo, pdf]
-export const pdfPageArgv = (pdftoppm: string, pdf: string, dir: string, page: number, width = PAGE_WIDTH) => [
-  pdftoppm, '-png', '-scale-to-x', String(width), '-scale-to-y', '-1',
+// A transparent page (the Terminal theme) goes through pdftocairo, poppler's
+// other rasterizer, beside pdftoppm: only it leaves the background clear.
+export const pdfPageArgv = (pdftoppm: string, pdf: string, dir: string, page: number, width = PAGE_WIDTH, transparent = false) => [
+  ...(transparent ? [pdftoppm.replace(/pdftoppm(\.exe)?$/i, 'pdftocairo$1'), '-transp'] : [pdftoppm]), '-png', '-scale-to-x', String(width), '-scale-to-y', '-1',
   '-f', String(page), '-l', String(page), '-singlefile', pdf,
   `${dir}/p${String(page).padStart(5, '0')}`,
 ]
@@ -251,7 +265,7 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
   if (printed && !browser) throw new Error(docErrorOf('chrome', name).message)
 
   const id = ((await identityOf($, originOf ?? real).catch(() => undefined) ?? keyOf(originOf ?? real)).slice(0, 10))
-  const theme: DocTheme = settings.dark_documents ? 'dark' : 'light'
+  const theme: DocTheme = choices.theme
   // A theme switch prints anew; a PDF file looks the same in either.
   // Each browser breaks lines a little differently: its pages are its own.
   const dir = `${state.TMP}/d-${DOC_STYLE}-${browser ? `${theme}-${browser.kind}-` : ''}${id}`
@@ -279,7 +293,7 @@ export async function prepareDocument($: EngineInterface, real: string, title: s
       const base = real.slice(0, real.lastIndexOf('/'))
       const partHtml = `${dir}.${attempt}.html`
       const partPdf = `${dir}.${attempt}.part.pdf`
-      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme))
+      await $.fs.write(partHtml, documentHtml(text, title, base, mermaidAsset($), /\.(mmd|mermaid)$/i.test(real), theme, browser!.kind === 'chromium'))
       const argv = browser!.kind === 'chromium'
         ? docPrintArgv(browser!.path, partHtml, partPdf)
         : bidiArgv(browser!, 'print', partHtml, partPdf, $.plugin.root, DOC_TIMEOUT_MS - 3000)
@@ -336,7 +350,8 @@ async function rasterPage($: EngineInterface, pdf: string, dir: string, page: nu
   await runTool($, ['mkdir', '-p', dir]).catch(() => undefined)
   const final = `${dir}/f${String(page).padStart(5, '0')}.png`
   const part = `${dir}/p${String(page).padStart(5, '0')}`
-  const made = await runTool($, pdfPageArgv(state.pdftoppm, pdf, dir, page), { timeoutMs: POPPLER_TIMEOUT_MS })
+  // The theme is in the folder's name (prepareDocument), so later pages match the first.
+  const made = await runTool($, pdfPageArgv(state.pdftoppm, pdf, dir, page, PAGE_WIDTH, /\/d-v\d+-terminal-/.test(dir)), { timeoutMs: POPPLER_TIMEOUT_MS })
   if (made.exitCode !== 0) return null
   if ((await runTool($, ['mv', '-f', `${part}.png`, final])).exitCode !== 0) return null
   return (await isGone($, final)) ? null : final

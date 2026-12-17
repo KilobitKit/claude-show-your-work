@@ -116,18 +116,23 @@ export const SETTINGS = [
   { field: 'stable_updates', title: 'Updates', options: ['Stable releases', 'Latest'], text: 'Automatically install plugin updates from GitHub' },
   { field: 'usage_stats', title: 'Usage data', options: ['Share anonymously', "Don't share"], text: 'Helps fix bugs and improve the product experience. No sensitive data is ever shared' },
   { field: 'standard_size', title: 'Picture size', options: ['Standard', 'Large'], text: 'Large shows pictures and videos one and a half times bigger' },
-  { field: 'dark_documents', title: 'Document theme', options: ['Dark', 'Light'], text: 'Markdown and Mermaid pages on a dark or a white page' },
 ] as const
 export type Field = (typeof SETTINGS)[number]['field']
 // Rows with more than two options, kept in the same store object as strings.
 // Only the installed browsers are offered (onboarding.tsx, browserOptions).
 export const CHOICES = [
   { field: 'browser', title: 'Browser', options: [['auto', 'Auto'], ['chromium', 'Chromium'], ['firefox', 'Firefox'], ['zen', 'Zen']] },
+  // Terminal: no page background, so the terminal's (or a see-through
+  // browser's) own shows behind light ink. Before 1.3 this was a Dark/Light
+  // switch, dark_documents, which loadSettings carries over.
+  { field: 'theme', title: 'Document theme', options: [['dark', 'Dark'], ['light', 'Light'], ['terminal', 'Terminal']] },
 ] as const
 export type ChoiceField = (typeof CHOICES)[number]['field']
-export const choices: { browser: BrowserChoice } = { browser: 'auto' }
+export type ThemeChoice = 'dark' | 'light' | 'terminal'
+export type ChoiceValue = BrowserChoice | ThemeChoice
+export const choices: { browser: BrowserChoice; theme: ThemeChoice } = { browser: 'auto', theme: 'dark' }
 // Each switch is true on its first option, the default.
-export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true, dark_documents: true }
+export const settings: Record<Field, boolean> = { stable_updates: true, usage_stats: true, standard_size: true }
 
 // A path as a file URL, percent-encoded a segment at a time so nothing in the
 // name can close an attribute. A Windows drive path C:/x needs file:///C:/x.
